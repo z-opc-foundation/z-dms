@@ -100,6 +100,29 @@ export interface PermissionPointInfo {
 
 /* ────────────────────────── 数据浏览 ────────────────────────── */
 
+/** 浏览页能力位（行编辑开关；写执行开 && 当前用户有 DMS_SQL_WRITE）。 */
+export interface ExplorerCapabilities {
+  writeEnabled: boolean
+  canWrite: boolean
+  maxPageSize: number
+}
+
+/** 行级写请求（values 用于新增/修改，key 用于按主键定位修改/删除）。 */
+export interface RowMutation {
+  schema: string
+  table: string
+  values?: Record<string, string | null>
+  key?: Record<string, string | null>
+}
+
+/** 行级写回执。 */
+export interface RowMutationResult {
+  action: string
+  schema: string
+  table: string
+  affected: number
+}
+
 /** 可浏览数据源的最小视图（无凭据引用、无连接属性）。 */
 export interface ExplorerSource {
   id: string
@@ -183,9 +206,34 @@ export interface TablePage {
 /** 控制台能力位（服务端写开关、行数/超时/长度上限）。 */
 export interface ConsoleCapabilities {
   writeEnabled: boolean
+  /** 当前账号是否具备写权限（服务端算好的「写开关 && DMS_SQL_WRITE」）。 */
+  canWrite?: boolean
   maxRows: number
   maxSqlLength: number
   timeoutSeconds: number
+  maxImportStatements?: number
+}
+
+/** SQL 脚本导入结果（按语句汇总）。 */
+export interface SqlImportItem {
+  index: number
+  digest: string
+  statementKind: 'READ' | 'WRITE'
+  hasResultSet: boolean
+  updateCount: number
+  rowCount: number
+  truncated: boolean
+  latencyMs: number
+}
+
+/** SQL 脚本导入回执。 */
+export interface SqlImportResult {
+  sourceId: string
+  total: number
+  succeeded: number
+  totalUpdateCount: number
+  totalLatencyMs: number
+  results: SqlImportItem[]
 }
 
 /** SQL 执行回执（查询给 columns/rows，写给 updateCount）。 */

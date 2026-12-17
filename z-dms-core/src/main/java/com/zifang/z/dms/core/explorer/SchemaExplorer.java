@@ -126,7 +126,7 @@ public class SchemaExplorer {
             detail.setRemark(rt.remark);
             detail.setColumns(readColumns(conn.getMetaData(), rt));
             detail.setIndexes(readIndexes(conn.getMetaData(), rt));
-            detail.setDdl(showDdl(conn, rt));
+            detail.setDdl(showDdl(conn, rt, detail));
             return detail;
         } catch (SQLException e) {
             throw new IllegalStateException("读表结构失败: " + rootMessage(e), e);
@@ -146,14 +146,19 @@ public class SchemaExplorer {
         return new String[]{"TABLE", "VIEW"};
     }
 
-    /** 当前连接的默认库：MySQL 是 catalog，其它驱动可能是 schema。 */
+    /** 当前连接的默认库：优先真 schema（PostgreSQL / H2 / SQL Server / Oracle），否则 catalog（MySQL / MariaDB）。 */
     private String defaultSchema(Connection conn) throws SQLException {
-        String catalog = conn.getCatalog();
-        if (catalog != null && !catalog.trim().isEmpty()) {
-            return catalog.trim();
+        String schema = null;
+        try {
+            schema = conn.getSchema();
+        } catch (SQLException | AbstractMethodError ignored) {
+            // 老驱动没有 getSchema
         }
-        String schema = conn.getSchema();
-        return schema == null ? null : schema.trim();
+        if (schema != null && !schema.trim().isEmpty()) {
+            return schema.trim();
+        }
+        String catalog = conn.getCatalog();
+        return catalog == null || catalog.trim().isEmpty() ? null : catalog.trim();
     }
 
     /**
@@ -172,20 +177,42 @@ public class SchemaExplorer {
         String wanted = table.trim();
         DatabaseMetaData meta = conn.getMetaData();
         // 先按 catalog 摆法（MySQL 默认），再按 schemaPattern 摆法（H2 / PostgreSQL 等）。
-        ResultSet rs = meta.getTables(effectiveSchema, null, wanted, new String[]{"TABLE", "VIEW"});
-        ResolvedTable rt = tryMatchTable(rs, wanted, effectiveSchema, true);
+        ResolvedTable rt = findTable(meta, effectiveSchema, wanted, true);
         // 兜底摆法同样只给真·schema 驱动；MySQL 上 schemaPattern 被忽略，兜底会跨库
         // 误匹配同名表（把 oc.table 查成 sys.table），必须挡住。
         if (rt == null && meta.supportsSchemasInTableDefinitions()) {
-            closeQuietly(rs);
-            rs = meta.getTables(null, effectiveSchema, wanted, new String[]{"TABLE", "VIEW"});
-            rt = tryMatchTable(rs, wanted, effectiveSchema, false);
+            rt = findTable(meta, effectiveSchema, wanted, false);
         }
         if (rt == null) {
             throw new IllegalArgumentException(
                     "表不存在（或当前账号无权查看）: " + effectiveSchema + "." + wanted);
         }
         return rt;
+    }
+
+    /** 元数据表格模式区分大小写（H2/Oracle 存大写、PostgreSQL 存小写）：按原样 → 大写 → 小写依次尝试。 */
+    private ResolvedTable findTable(DatabaseMetaData meta, String effectiveSchema, String wanted,
+                                    boolean asCatalog) throws SQLException {
+        String upper = wanted.toUpperCase(java.util.Locale.ROOT);
+        String lower = wanted.toLowerCase(java.util.Locale.ROOT);
+        List<String> patterns = new ArrayList<>();
+        patterns.add(wanted);
+        if (!upper.equals(wanted)) {
+            patterns.add(upper);
+        }
+        if (!lower.equals(wanted) && !lower.equals(upper)) {
+            patterns.add(lower);
+        }
+        for (String pattern : patterns) {
+            ResultSet rs = asCatalog
+                    ? meta.getTables(effectiveSchema, null, pattern, new String[]{"TABLE", "VIEW"})
+                    : meta.getTables(null, effectiveSchema, pattern, new String[]{"TABLE", "VIEW"});
+            ResolvedTable rt = tryMatchTable(rs, wanted, effectiveSchema, asCatalog);
+            if (rt != null) {
+                return rt;
+            }
+        }
+        return null;
     }
 
     private ResolvedTable tryMatchTable(ResultSet rs, String wanted, String effectiveSchema,
@@ -230,7 +257,7 @@ public class SchemaExplorer {
         return out;
     }
 
-    private List<ColumnMeta> readColumns(DatabaseMetaData meta, ResolvedTable rt) throws SQLException {
+    List<ColumnMeta> readColumns(DatabaseMetaData meta, ResolvedTable rt) throws SQLException {
         List<ColumnMeta> out = new ArrayList<>();
         ResultSet rs = rt.asCatalog
                 ? meta.getColumns(rt.schema, null, rt.table, "%")
@@ -326,32 +353,135 @@ public class SchemaExplorer {
     }
 
     /**
-     * 建表语句：MySQL / MariaDB 用 {@code SHOW CREATE TABLE}；其它库返回 null
-     * （前端显示「该库不支持」，不编造一份伪 DDL）。
+     * 建表语句：MySQL / MariaDB 用 {@code SHOW CREATE TABLE}，SQLite 读 sqlite_master，
+     * 其余数据库按元数据重建一份等价 CREATE TABLE（不编造不存在的专有选项）。
      */
-    private String showDdl(Connection conn, ResolvedTable rt) {
+    private String showDdl(Connection conn, ResolvedTable rt, TableDetail detail) {
         String product = null;
         try {
             product = conn.getMetaData().getDatabaseProductName();
         } catch (SQLException ignored) {
             return null;
         }
-        if (product == null || !product.toLowerCase().contains("mysql")) {
+        String p = product == null ? "" : product.toLowerCase();
+        if (p.contains("mysql") || p.contains("mariadb")) {
+            String quoted;
+            try {
+                quoted = rt.schema == null || rt.schema.trim().isEmpty()
+                        ? quote(conn, rt.table)
+                        : quote(conn, rt.schema) + "." + quote(conn, rt.table);
+            } catch (SQLException e) {
+                quoted = quote(rt.schema) + "." + quote(rt.table);
+            }
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SHOW CREATE TABLE " + quoted)) {
+                if (rs.next()) {
+                    String ddl = rs.getString(2);
+                    return ddl == null ? null : ddl;
+                }
+            } catch (SQLException e) {
+                log.debug("z-dms 取建表语句失败（schema={} table={}）: {}", rt.schema, rt.table,
+                        rootMessage(e));
+            }
             return null;
         }
-        String quoted = quote(rt.schema) + "." + quote(rt.table);
-        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
-                "SHOW CREATE TABLE " + quoted)) {
-            if (rs.next()) {
-                // MySQL 返回两列：Table / Create Table（视图是 Create View）。
-                String ddl = rs.getString(2);
-                return ddl == null ? null : ddl;
+        if (p.contains("sqlite") && SchemaObject.KIND_TABLE.equals(rt.kind)) {
+            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                    "SELECT sql FROM sqlite_master WHERE type IN ('table','view') AND name = ?")) {
+                ps.setString(1, rt.table);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        String ddl = rs.getString(1);
+                        if (ddl != null) {
+                            return ddl;
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                log.debug("z-dms 读 sqlite 建表语句失败（table={}）: {}", rt.table, rootMessage(e));
             }
-        } catch (SQLException e) {
-            log.debug("z-dms 取建表语句失败（schema={} table={}）: {}", rt.schema, rt.table,
-                    rootMessage(e));
         }
-        return null;
+        return buildGenericDdl(conn, rt, detail);
+    }
+
+    /** 按字段 / 主键 / 索引元数据重建一份可读的 CREATE TABLE（跨库兜底）。 */
+    private String buildGenericDdl(Connection conn, ResolvedTable rt, TableDetail detail) {
+        if (!SchemaObject.KIND_TABLE.equals(rt.kind)) {
+            return null;
+        }
+        String q = null;
+        try {
+            q = conn.getMetaData().getIdentifierQuoteString();
+        } catch (SQLException ignored) {
+            // fall through
+        }
+        if (q == null || q.trim().isEmpty()) {
+            q = "\"";
+        }
+        List<String> lines = new ArrayList<>();
+        List<String> pk = new ArrayList<>();
+        for (ColumnMeta c : detail.getColumns()) {
+            StringBuilder line = new StringBuilder();
+            line.append("  ").append(q).append(c.getName()).append(q).append(' ')
+                    .append(c.getTypeName());
+            if (c.getPrecision() > 0 && c.getScale() > 0) {
+                line.append('(').append(c.getPrecision()).append(',').append(c.getScale()).append(')');
+            } else if (c.getPrecision() > 0 && needsPrecision(c.getTypeName())) {
+                line.append('(').append(c.getPrecision()).append(')');
+            }
+            if (!c.isNullable()) {
+                line.append(" NOT NULL");
+            }
+            if (c.getDefaultValue() != null && !c.getDefaultValue().isEmpty()) {
+                line.append(" DEFAULT ").append(c.getDefaultValue());
+            }
+            if (c.isAutoIncrement()) {
+                line.append(" AUTO_INCREMENT");
+            }
+            lines.add(line.toString());
+            if (c.isPrimaryKey()) {
+                pk.add(q + c.getName() + q);
+            }
+        }
+        if (!pk.isEmpty()) {
+            lines.add("  PRIMARY KEY (" + String.join(", ", pk) + ")");
+        }
+        for (IndexMeta idx : detail.getIndexes()) {
+            if (idx.getColumns() == null || idx.getColumns().trim().isEmpty()
+                    || (idx.getName() != null && "PRIMARY".equalsIgnoreCase(idx.getName()))) {
+                continue;
+            }
+            StringBuilder line = new StringBuilder();
+            line.append("  ").append(idx.isNonUnique() ? "INDEX " : "UNIQUE INDEX ")
+                    .append(q).append(idx.getName()).append(q).append(" (");
+            String[] parts = idx.getColumns().split(",");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) {
+                    line.append(", ");
+                }
+                line.append(q).append(parts[i].trim()).append(q);
+            }
+            line.append(')');
+            lines.add(line.toString());
+        }
+        StringBuilder sb = new StringBuilder();
+        if (rt.schema != null && !rt.schema.trim().isEmpty()) {
+            sb.append("CREATE TABLE ").append(q).append(rt.schema).append(q).append('.')
+                    .append(q).append(rt.table).append(q).append(" (\n");
+        } else {
+            sb.append("CREATE TABLE ").append(q).append(rt.table).append(q).append(" (\n");
+        }
+        sb.append(String.join(",\n", lines));
+        sb.append("\n);");
+        return sb.toString();
+    }
+
+    private static boolean needsPrecision(String typeName) {
+        if (typeName == null) {
+            return false;
+        }
+        String t = typeName.toLowerCase();
+        return t.contains("char") || t.contains("varchar") || t.contains("decimal") || t.contains("numeric");
     }
 
     /** 标识符加引号（按驱动声明的引号字符；MySQL 是反引号）。 */

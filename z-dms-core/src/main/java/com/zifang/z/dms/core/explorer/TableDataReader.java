@@ -91,13 +91,11 @@ public class TableDataReader {
                 out.setTotal(countRows(conn, rt, where));
             }
 
-            String sql = "SELECT * FROM " + qualify(conn, rt) + where.clause() + orderBy
-                    + " LIMIT " + size + " OFFSET " + offset;
+            String sql = paginate(conn, "SELECT * FROM " + qualify(conn, rt) + where.clause() + orderBy,
+                    orderBy.isEmpty(), size, offset);
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setQueryTimeout(queryTimeoutSeconds);
-                for (int i = 0; i < where.params.size(); i++) {
-                    ps.setString(i + 1, where.params.get(i));
-                }
+                where.bind(ps, 1);
                 try (ResultSet rs = ps.executeQuery()) {
                     ResultSetMetaData meta = rs.getMetaData();
                     int columnCount = meta.getColumnCount();
@@ -125,7 +123,7 @@ public class TableDataReader {
 
     // ------------------------------------------------------------ 内部工具
 
-    private List<ColumnMeta> readColumnMetas(Connection conn, SchemaExplorer.ResolvedTable rt)
+    List<ColumnMeta> readColumnMetas(Connection conn, SchemaExplorer.ResolvedTable rt)
             throws SQLException {
         List<ColumnMeta> out = new ArrayList<>();
         java.sql.DatabaseMetaData meta = conn.getMetaData();
@@ -147,7 +145,7 @@ public class TableDataReader {
         return out;
     }
 
-    private Where buildWhere(Connection conn, TableQuery query, List<ColumnMeta> columns,
+    Where buildWhere(Connection conn, TableQuery query, List<ColumnMeta> columns,
                              Set<String> realColumns) throws SQLException {
         Where where = new Where();
         List<TableFilter> filters = query.getFilters();
@@ -158,36 +156,38 @@ public class TableDataReader {
             if (f == null || f.getColumn() == null || f.getColumn().trim().isEmpty()) {
                 continue;
             }
-            String real = quoteIdentifier(conn, resolveColumn(f.getColumn(), realColumns, columns));
+            String columnName = resolveColumn(f.getColumn(), realColumns, columns);
+            String real = quoteIdentifier(conn, columnName);
+            ColumnMeta column = columnOf(columns, columnName);
             String op = f.getOp() == null ? TableFilter.OP_EQ : f.getOp().trim().toUpperCase(Locale.ROOT);
             switch (op) {
                 case TableFilter.OP_EQ:
-                    where.sqlAppend(" AND " + real + " = ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " = ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_NE:
-                    where.sqlAppend(" AND " + real + " <> ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " <> ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_LIKE:
                     where.sqlAppend(" AND " + real + " LIKE ?",
-                            "%" + (f.getValue() == null ? "" : f.getValue()) + "%");
+                            "%" + (f.getValue() == null ? "" : f.getValue()) + "%", null);
                     break;
                 case TableFilter.OP_GT:
-                    where.sqlAppend(" AND " + real + " > ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " > ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_GE:
-                    where.sqlAppend(" AND " + real + " >= ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " >= ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_LT:
-                    where.sqlAppend(" AND " + real + " < ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " < ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_LE:
-                    where.sqlAppend(" AND " + real + " <= ?", f.getValue());
+                    where.sqlAppend(" AND " + real + " <= ?", f.getValue(), column);
                     break;
                 case TableFilter.OP_NULL:
-                    where.sqlAppend(" AND " + real + " IS NULL", null);
+                    where.sqlAppend(" AND " + real + " IS NULL", null, null);
                     break;
                 case TableFilter.OP_NOT_NULL:
-                    where.sqlAppend(" AND " + real + " IS NOT NULL", null);
+                    where.sqlAppend(" AND " + real + " IS NOT NULL", null, null);
                     break;
                 default:
                     throw new IllegalArgumentException("不支持的过滤操作符: " + op);
@@ -196,7 +196,7 @@ public class TableDataReader {
         return where;
     }
 
-    private String buildOrderBy(Connection conn, TableQuery query, List<ColumnMeta> columns,
+    String buildOrderBy(Connection conn, TableQuery query, List<ColumnMeta> columns,
                                 Set<String> realColumns) throws SQLException {
         String col = query.getSortColumn();
         if (col == null || col.trim().isEmpty()) {
@@ -208,12 +208,24 @@ public class TableDataReader {
         return " ORDER BY " + real + " " + direction;
     }
 
+    static ColumnMeta columnOf(List<ColumnMeta> columns, String name) {
+        if (name == null) {
+            return null;
+        }
+        for (ColumnMeta c : columns) {
+            if (c.getName() != null && c.getName().equalsIgnoreCase(name)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
     /**
      * 过滤列 / 排序列 → 表里真实字段拼写（大小写不敏感）。
      *
      * @throws IllegalArgumentException 不是该表的字段
      */
-    private String resolveColumn(String wanted, Set<String> realColumns, List<ColumnMeta> columns) {
+    String resolveColumn(String wanted, Set<String> realColumns, List<ColumnMeta> columns) {
         String key = wanted.trim().toLowerCase(Locale.ROOT);
         if (!realColumns.contains(key)) {
             throw new IllegalArgumentException(
@@ -233,9 +245,7 @@ public class TableDataReader {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             // count 单独给短超时：大表全表扫不该把管理端拖死；超时 ⇒ 总数未知（-1），分页照常。
             ps.setQueryTimeout(Math.max(3, queryTimeoutSeconds / 2));
-            for (int i = 0; i < where.params.size(); i++) {
-                ps.setString(i + 1, where.params.get(i));
-            }
+            where.bind(ps, 1);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return rs.getLong(1);
@@ -248,12 +258,30 @@ public class TableDataReader {
         return -1;
     }
 
-    private String qualify(Connection conn, SchemaExplorer.ResolvedTable rt) throws SQLException {
+    /** 分页子句按数据库方言落地：SQL Server / Oracle 无 LIMIT，用 OFFSET..FETCH。 */
+    static String paginate(Connection conn, String baseSql, boolean noOrderBy, int limit, long offset)
+            throws SQLException {
+        String product = conn.getMetaData().getDatabaseProductName();
+        String p = product == null ? "" : product.toLowerCase(Locale.ROOT);
+        if (p.contains("sqlserver") || p.contains("microsoft sql server")) {
+            String order = noOrderBy ? " ORDER BY (SELECT NULL)" : "";
+            return baseSql + order + " OFFSET " + offset + " ROWS FETCH NEXT " + limit + " ROWS ONLY";
+        }
+        if (p.contains("oracle")) {
+            return baseSql + " OFFSET " + offset + " ROWS FETCH NEXT " + limit + " ROWS ONLY";
+        }
+        return baseSql + " LIMIT " + limit + " OFFSET " + offset;
+    }
+
+    String qualify(Connection conn, SchemaExplorer.ResolvedTable rt) throws SQLException {
+        if (rt.schema == null || rt.schema.trim().isEmpty()) {
+            return quoteIdentifier(conn, rt.table);
+        }
         return quoteIdentifier(conn, rt.schema) + "." + quoteIdentifier(conn, rt.table);
     }
 
     /** 标识符加引号（按驱动声明的引号字符；MySQL 是反引号）。 */
-    private String quoteIdentifier(Connection conn, String identifier) throws SQLException {
+    String quoteIdentifier(Connection conn, String identifier) throws SQLException {
         String q = conn.getMetaData().getIdentifierQuoteString();
         if (q == null || q.trim().isEmpty()) {
             q = "\"";
@@ -279,21 +307,38 @@ public class TableDataReader {
         return s.length() > 4096 ? s.substring(0, 4096) + "…(截断)" : s;
     }
 
-    /** 拼好 WHERE 片段 + 对应参数值。 */
-    private static final class Where {
+    /** 拼好 WHERE 片段 + 对应参数值（带字段类型，便于跨库绑定数字 / 布尔）。 */
+    static final class Where {
         final StringBuilder sql = new StringBuilder();
-        final List<String> params = new ArrayList<>();
+        final List<Bind> params = new ArrayList<>();
 
-        void sqlAppend(String fragment, String param) {
+        void sqlAppend(String fragment, String param, ColumnMeta column) {
             sql.append(fragment);
             if (param != null) {
-                params.add(param);
+                params.add(new Bind(param, column));
+            }
+        }
+
+        void bind(PreparedStatement ps, int startIndex) throws SQLException {
+            for (int i = 0; i < params.size(); i++) {
+                Bind b = params.get(i);
+                TableDataEditor.bindValue(ps, startIndex + i, b.value, b.column);
             }
         }
 
         /** 片段以 " AND " 开头；空清单返回空串，否则替换成 WHERE 开头。 */
         String clause() {
             return sql.length() == 0 ? "" : " WHERE " + sql.substring(5);
+        }
+    }
+
+    private static final class Bind {
+        final String value;
+        final ColumnMeta column;
+
+        Bind(String value, ColumnMeta column) {
+            this.value = value;
+            this.column = column;
         }
     }
 }

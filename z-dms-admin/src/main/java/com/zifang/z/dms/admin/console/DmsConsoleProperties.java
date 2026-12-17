@@ -29,6 +29,12 @@ public class DmsConsoleProperties {
     /** SQL 执行历史在元数据库里保留的条数上限（超出滚动淘汰最旧）。 */
     private int historyLimit = 200;
 
+    /** SQL 脚本导入：一次最多执行的语句条数。 */
+    private int maxImportStatements = 200;
+
+    /** SQL 脚本导入：整份脚本最大长度（字符）。 */
+    private int maxImportLength = 200000;
+
     public boolean isWriteEnabled() {
         return writeEnabled;
     }
@@ -75,5 +81,21 @@ public class DmsConsoleProperties {
 
     public void setHistoryLimit(int historyLimit) {
         this.historyLimit = historyLimit;
+    }
+
+    public int getMaxImportStatements() {
+        return maxImportStatements;
+    }
+
+    public void setMaxImportStatements(int maxImportStatements) {
+        this.maxImportStatements = maxImportStatements;
+    }
+
+    public int getMaxImportLength() {
+        return maxImportLength;
+    }
+
+    public void setMaxImportLength(int maxImportLength) {
+        this.maxImportLength = maxImportLength;
     }
 }

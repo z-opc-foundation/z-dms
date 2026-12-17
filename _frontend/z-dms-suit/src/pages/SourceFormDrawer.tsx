@@ -19,8 +19,51 @@ interface FormValues {
   id: string
   name: string
   type: string
+  dbType: string
   credentialRef?: string
   properties: PropRow[]
+}
+
+interface DialectOption {
+  value: string
+  label: string
+  port: string
+  hint: string
+}
+
+/** 内置驱动覆盖的数据库方言（与 core 的 DbDialect 对齐）。 */
+const DB_DIALECTS: DialectOption[] = [
+  { value: 'mysql', label: 'MySQL', port: '3306', hint: 'host / port / database（默认端口 3306）' },
+  { value: 'mariadb', label: 'MariaDB', port: '3306', hint: 'host / port / database（默认端口 3306）' },
+  { value: 'postgresql', label: 'PostgreSQL', port: '5432', hint: 'host / port / database（默认端口 5432）' },
+  { value: 'sqlserver', label: 'SQL Server', port: '1433', hint: 'host / port / database（默认端口 1433）' },
+  { value: 'oracle', label: 'Oracle', port: '1521', hint: 'host / port / database（database 填服务名，默认端口 1521）' },
+  { value: 'h2', label: 'H2（内嵌 / 服务）', port: '', hint: 'database 填 mem:xxx 或文件路径；host 留空走内嵌模式，填 host 走 tcp 模式' },
+  { value: 'sqlite', label: 'SQLite（文件）', port: '', hint: 'database 填文件路径（如 /data/app.db）；host 可留空' },
+]
+const DEFAULT_PORTS = DB_DIALECTS.map((d) => d.port).filter(Boolean)
+
+function inferDialect(props: Record<string, string>): string {
+  const declared = (props['db-type'] || props['dialect'] || props['database-type'] || '').trim().toLowerCase()
+  if (declared === 'postgres' || declared === 'pg') return 'postgresql'
+  if (declared === 'mssql') return 'sqlserver'
+  if (DB_DIALECTS.some((d) => d.value === declared)) return declared
+  const url = (props['jdbc-url'] || props['url'] || '').trim().toLowerCase()
+  if (url.startsWith('jdbc:mysql:')) return 'mysql'
+  if (url.startsWith('jdbc:mariadb:')) return 'mariadb'
+  if (url.startsWith('jdbc:postgresql:')) return 'postgresql'
+  if (url.startsWith('jdbc:sqlserver:')) return 'sqlserver'
+  if (url.startsWith('jdbc:oracle:')) return 'oracle'
+  if (url.startsWith('jdbc:h2:')) return 'h2'
+  if (url.startsWith('jdbc:sqlite:')) return 'sqlite'
+  const driver = (props['driver-class-name'] || '').toLowerCase()
+  if (driver.includes('mariadb')) return 'mariadb'
+  if (driver.includes('postgres')) return 'postgresql'
+  if (driver.includes('sqlserver') || driver.includes('mssql')) return 'sqlserver'
+  if (driver.includes('oracle')) return 'oracle'
+  if (driver.includes('sqlite')) return 'sqlite'
+  if (driver.includes('h2')) return 'h2'
+  return 'mysql'
 }
 
 /**
@@ -31,7 +74,7 @@ interface FormValues {
  * 不给一个「选了必定登记失败」的假选项。
  */
 const TYPE_OPTIONS = [
-  { value: 'JDBC', label: 'JDBC（MySQL 等）' },
+  { value: 'JDBC', label: 'JDBC（多数据库：MySQL / PostgreSQL / …）' },
   { value: 'MEMORY', label: 'MEMORY（连接工厂未落地）', disabled: true },
   { value: 'CSV', label: 'CSV（连接工厂未落地）', disabled: true },
   { value: 'HTTP', label: 'HTTP（连接工厂未落地）', disabled: true },
@@ -60,6 +103,7 @@ export default function SourceFormDrawer(props: {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [refOptions, setRefOptions] = useState<string[]>([])
+  const [dialect, setDialect] = useState('mysql')
 
   const loadRefs = useCallback(async () => {
     try {
@@ -74,20 +118,30 @@ export default function SourceFormDrawer(props: {
     void loadRefs()
     if (editing) {
       const rows: PropRow[] = Object.entries(editing.properties || {}).map(([k, v]) => ({ k, v }))
+      const inferred = inferDialect(editing.properties || {})
+      setDialect(inferred)
       form.setFieldsValue({
         id: editing.id,
         name: editing.name,
         type: editing.type,
+        dbType: inferred,
         credentialRef: editing.credentialRef ?? undefined,
         properties: rows,
       })
     } else {
+      setDialect('mysql')
       form.setFieldsValue({
         id: '',
         name: '',
         type: 'JDBC',
+        dbType: 'mysql',
         credentialRef: undefined,
-        properties: [{ k: 'host', v: '' }, { k: 'port', v: '3306' }, { k: 'database', v: '' }],
+        properties: [
+          { k: 'db-type', v: 'mysql' },
+          { k: 'host', v: '' },
+          { k: 'port', v: '3306' },
+          { k: 'database', v: '' },
+        ],
       })
     }
   }, [open, editing, form, loadRefs])
@@ -101,6 +155,7 @@ export default function SourceFormDrawer(props: {
       if (!k) return
       properties[k] = row?.v ?? ''
     })
+    properties['db-type'] = v.dbType || 'mysql'
     return {
       id: (v.id || '').trim(),
       name: (v.name || '').trim(),
@@ -108,6 +163,31 @@ export default function SourceFormDrawer(props: {
       credentialRef: v.credentialRef,
       properties,
     }
+  }
+
+  const syncDialectProps = (next: string) => {
+    setDialect(next)
+    const rows: PropRow[] = [...(form.getFieldValue('properties') || [])]
+    const keyIndex = (key: string) => rows.findIndex((r) => (r?.k || '').trim().toLowerCase() === key)
+    const dbTypeIdx = keyIndex('db-type')
+    if (dbTypeIdx >= 0) {
+      rows[dbTypeIdx] = { ...rows[dbTypeIdx], v: next }
+    } else {
+      rows.unshift({ k: 'db-type', v: next })
+    }
+    const opt = DB_DIALECTS.find((d) => d.value === next)
+    if (opt) {
+      const portIdx = keyIndex('port')
+      if (portIdx >= 0) {
+        const cur = (rows[portIdx].v || '').trim()
+        if (!cur || DEFAULT_PORTS.includes(cur)) {
+          rows[portIdx] = { ...rows[portIdx], v: opt.port }
+        }
+      } else if (opt.port) {
+        rows.push({ k: 'port', v: opt.port })
+      }
+    }
+    form.setFieldValue('properties', rows)
   }
 
   const handleTest = async () => {
@@ -172,7 +252,7 @@ export default function SourceFormDrawer(props: {
       />
 
       <Form form={form} layout="vertical" size="middle">
-        <Space size={16} style={{ display: 'flex' }} align="start">
+        <Space size={16} wrap style={{ display: 'flex' }} align="start">
           <Form.Item
             name="id"
             label="数据源 ID"
@@ -190,8 +270,19 @@ export default function SourceFormDrawer(props: {
           >
             <Input placeholder="例如 中央库主库" />
           </Form.Item>
-          <Form.Item name="type" label="类型" style={{ width: 220 }}>
+          <Form.Item name="type" label="类型" style={{ width: 200 }}>
             <Select options={TYPE_OPTIONS} />
+          </Form.Item>
+          <Form.Item
+            name="dbType"
+            label="数据库类型"
+            style={{ width: 230 }}
+            extra={DB_DIALECTS.find((d) => d.value === dialect)?.hint}
+          >
+            <Select
+              options={DB_DIALECTS.map((d) => ({ value: d.value, label: d.label }))}
+              onChange={syncDialectProps}
+            />
           </Form.Item>
         </Space>
 

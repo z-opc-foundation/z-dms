@@ -189,6 +189,31 @@ public class DmsPermissionService {
                         + "（请在 4A 中心申请，app_code=" + props.getAppCode() + "）");
     }
 
+    /** 当前用户是否持有任一权限点（管控关闭恒 true；权限服务不可用按无权限 false）。 */
+    public boolean hasAny(DmsCurrentUser user, DmsPermissionPoint... points) {
+        if (!enabled()) {
+            return true;
+        }
+        if (user == null || !user.isAuthenticated() || user.getUserId() == null) {
+            return false;
+        }
+        Set<String> codes = codesOf(user);
+        if (codes == null) {
+            return false;
+        }
+        if (codes.contains(DmsPermissionPoint.DMS_GLOBAL_ADMIN.getCode())) {
+            return true;
+        }
+        if (points != null) {
+            for (DmsPermissionPoint p : points) {
+                if (p != null && codes.contains(p.getCode())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * 用户的有效权限码（已按 appCode 过滤）。
      *

@@ -3,9 +3,14 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Checkbox,
+  Dropdown,
   Empty,
+  Form,
   Input,
+  Modal,
   Pagination,
+  Popconfirm,
   Segmented,
   Select,
   Space,
@@ -15,9 +20,39 @@ import {
   Typography,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { ReloadOutlined } from '@ant-design/icons'
-import { listExplorerSources, listSchemas, listTables, tableDetail, tableRows } from '../api'
-import type { ColumnMeta, ExplorerSource, IndexMeta, SchemaNode, TableDetail, TableQuery, TableFilter } from '../types'
+import {
+  CodeOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from '@ant-design/icons'
+import { useNavigate } from 'react-router-dom'
+import {
+  deleteRow,
+  explorerCapabilities,
+  exportTable,
+  insertRow,
+  listExplorerSources,
+  listSchemas,
+  listTables,
+  tableDetail,
+  tableRows,
+  updateRow,
+} from '../api'
+import type {
+  ColumnMeta,
+  ExplorerCapabilities,
+  ExplorerSource,
+  IndexMeta,
+  RowMutation,
+  SchemaNode,
+  TableDetail,
+  TableFilter,
+  TableQuery,
+} from '../types'
 
 const PAGE_SIZES = [20, 50, 100, 200]
 
@@ -34,34 +69,42 @@ const FILTER_OPS: { value: TableFilter['op']; label: string }[] = [
 ]
 
 /**
- * 数据浏览页：像 phpMyAdmin 一样「选库 → 选表 → 看数据 / 看结构」。
+ * 数据浏览页：选库 → 搜索 / 选表 → 看数据 / 结构 / 行编辑 / 导出。
  *
- * <p>数据是分页真查的（带筛选与排序）；结构含字段 / 索引 / 建表语句。
- * 权限由后端按端点闸（结构 DMS_SCHEMA_VIEW、数据 DMS_DATA_VIEW）。
+ * 后端按端点闸权限：结构 DMS_SCHEMA_VIEW、数据与导出 DMS_DATA_VIEW；
+ * 行编辑额外要求服务端写开关 + DMS_SQL_WRITE。
  */
 export default function BrowserPage() {
   const { message } = AntdApp.useApp()
+  const navigate = useNavigate()
   const [sources, setSources] = useState<ExplorerSource[]>([])
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [schemas, setSchemas] = useState<SchemaNode[]>([])
   const [schema, setSchema] = useState<string | null>(null)
   const [kind, setKind] = useState<string>('TABLE')
   const [tables, setTables] = useState<SchemaNode[]>([])
+  const [tableKeyword, setTableKeyword] = useState('')
   const [table, setTable] = useState<string | null>(null)
   const [loadingTrees, setLoadingTrees] = useState(false)
+  const [caps, setCaps] = useState<ExplorerCapabilities | null>(null)
 
-  // 数据页签
   const [page, setPage] = useState<TableQuery>({
     schema: '', table: '', page: 1, size: 50, countTotal: true,
   })
   const [pageData, setPageData] = useState<Awaited<ReturnType<typeof tableRows>> | null>(null)
   const [rowsLoading, setRowsLoading] = useState(false)
+  const [exporting, setExporting] = useState<string | null>(null)
   const [filterColumn, setFilterColumn] = useState<string | undefined>()
   const [filterOp, setFilterOp] = useState<TableFilter['op']>('EQ')
   const [filterValue, setFilterValue] = useState('')
-
-  // 结构页签
   const [detail, setDetail] = useState<TableDetail | null>(null)
+
+  const [editOpen, setEditOpen] = useState(false)
+  const [editMode, setEditMode] = useState<'insert' | 'update'>('insert')
+  const [editForm] = Form.useForm()
+  const [editKey, setEditKey] = useState<Record<string, string | null>>({})
+  const [nullFlags, setNullFlags] = useState<Record<string, boolean>>({})
+  const [savingRow, setSavingRow] = useState(false)
 
   useEffect(() => {
     listExplorerSources()
@@ -70,6 +113,7 @@ export default function BrowserPage() {
         if (list.length > 0) setSourceId((cur) => cur ?? list[0].id)
       })
       .catch((e: any) => message.error(e?.message || '加载数据源失败'))
+    explorerCapabilities().then(setCaps).catch(() => setCaps(null))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -78,18 +122,18 @@ export default function BrowserPage() {
     try {
       const list = await listSchemas(sid)
       setSchemas(list)
-      setSchema(list.length > 0 ? list[0].name : null)
+      setSchema(list.length > 0 ? list[0].name : '')
     } catch (e: any) {
       message.error(e?.message || '加载库清单失败')
       setSchemas([])
-      setSchema(null)
+      setSchema('')
     } finally {
       setLoadingTrees(false)
     }
   }, [message])
 
   const reloadTables = useCallback(async (sid: string, sch: string | null, k: string) => {
-    if (!sch) {
+    if (sch === null) {
       setTables([])
       return
     }
@@ -126,7 +170,7 @@ export default function BrowserPage() {
   }, [sourceId, message])
 
   useEffect(() => {
-    if (sourceId && table && schema) {
+    if (sourceId && table && schema !== null) {
       const q: TableQuery = { schema, table, page: 1, size: 50, countTotal: true }
       setPage(q)
       setDetail(null)
@@ -137,9 +181,15 @@ export default function BrowserPage() {
   }, [sourceId, table, schema])
 
   const currentColumns = useMemo(() => detail?.columns ?? [], [detail])
+  const pkColumns = useMemo(() => currentColumns.filter((c) => c.primaryKey), [currentColumns])
+  const canEditStructure = !!caps?.canWrite && !!detail && detail.kind !== 'VIEW' && pkColumns.length > 0
+  const filteredTables = useMemo(() => {
+    const kw = tableKeyword.trim().toLowerCase()
+    return kw ? tables.filter((t) => t.name.toLowerCase().includes(kw)) : tables
+  }, [tables, tableKeyword])
 
   const applyFilter = () => {
-    if (!sourceId || !table || !schema) return
+    if (!sourceId || !table || schema === null) return
     const filters: TableFilter[] = []
     if (filterColumn && (filterOp === 'IS_NULL' || filterOp === 'IS_NOT_NULL' || filterValue !== '')) {
       filters.push({ column: filterColumn, op: filterOp, value: filterValue === '' ? undefined : filterValue })
@@ -153,21 +203,21 @@ export default function BrowserPage() {
     setFilterColumn(undefined)
     setFilterOp('EQ')
     setFilterValue('')
-    if (!sourceId || !table || !schema) return
+    if (!sourceId || !table || schema === null) return
     const q: TableQuery = { schema, table, page: 1, size: page.size, countTotal: true }
     setPage(q)
     void loadRows(q)
   }
 
   const gotoPage = (n: number, size: number) => {
-    if (!sourceId || !table || !schema) return
+    if (!sourceId || !table || schema === null) return
     const q: TableQuery = { ...page, schema, table, page: n, size }
     setPage(q)
     void loadRows(q)
   }
 
   const sortBy = (col: string) => {
-    if (!sourceId || !table || !schema) return
+    if (!sourceId || !table || schema === null) return
     const next: TableQuery = {
       ...page, schema, table,
       sortColumn: col,
@@ -177,23 +227,172 @@ export default function BrowserPage() {
     void loadRows(next)
   }
 
-  const dataColumns: TableColumnsType<string[]> = useMemo(
-    () =>
-      (pageData?.columns ?? []).map((c) => ({
-        title: (
-          <a onClick={() => sortBy(c)} title="点击按该列排序">
-            {c}
-            {page.sortColumn === c ? (page.sortOrder === 'ASC' ? ' ↑' : ' ↓') : ''}
-          </a>
+  const handleExport = async (fmt: 'csv' | 'json' | 'sql') => {
+    if (!sourceId || !table || schema === null) return
+    setExporting(fmt)
+    try {
+      const blob = await exportTable(sourceId, { ...page, schema, table }, fmt)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${table}.${fmt}`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      message.success(`已导出 ${table}.${fmt}`)
+    } catch (e: any) {
+      message.error(e?.message || '导出失败')
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  const cellValue = (row: string[], name: string): string | null => {
+    const idx = (pageData?.columns ?? []).findIndex((c) => c.toLowerCase() === name.toLowerCase())
+    return idx >= 0 ? row[idx] : null
+  }
+
+  const openInsert = () => {
+    setEditMode('insert')
+    setEditKey({})
+    setNullFlags({})
+    editForm.resetFields()
+    editForm.setFieldsValue({ values: {} })
+    setEditOpen(true)
+  }
+
+  const openUpdate = (row: string[]) => {
+    setEditMode('update')
+    const key: Record<string, string | null> = {}
+    const values: Record<string, string> = {}
+    const flags: Record<string, boolean> = {}
+    currentColumns.forEach((c) => {
+      const v = cellValue(row, c.name)
+      if (c.primaryKey) {
+        key[c.name] = v
+      } else if (v === null) {
+        flags[c.name] = true
+        values[c.name] = ''
+      } else {
+        values[c.name] = v
+      }
+    })
+    setEditKey(key)
+    setNullFlags(flags)
+    editForm.resetFields()
+    editForm.setFieldsValue({ values })
+    setEditOpen(true)
+  }
+
+  const handleSaveRow = async () => {
+    try {
+      await editForm.validateFields()
+    } catch {
+      return
+    }
+    if (!sourceId || !table || schema === null) return
+    const vals = editForm.getFieldsValue().values || {}
+    const mutation: RowMutation = { schema, table }
+    if (editMode === 'insert') {
+      const out: Record<string, string | null> = {}
+      currentColumns.forEach((c) => {
+        if (c.autoIncrement) return
+        if (nullFlags[c.name]) {
+          out[c.name] = null
+          return
+        }
+        const raw = vals[c.name]
+        if (raw !== undefined && raw !== null && String(raw) !== '') {
+          out[c.name] = String(raw)
+        }
+      })
+      mutation.values = out
+    } else {
+      const out: Record<string, string | null> = {}
+      currentColumns.filter((c) => !c.primaryKey).forEach((c) => {
+        if (nullFlags[c.name]) {
+          out[c.name] = null
+          return
+        }
+        const raw = vals[c.name]
+        out[c.name] = raw === undefined || raw === null ? '' : String(raw)
+      })
+      mutation.key = editKey
+      mutation.values = out
+    }
+    setSavingRow(true)
+    try {
+      const res = editMode === 'insert'
+        ? await insertRow(sourceId, mutation)
+        : await updateRow(sourceId, mutation)
+      message.success(`${editMode === 'insert' ? '已新增' : '已修改'}（影响 ${res.affected} 行）`)
+      setEditOpen(false)
+      void loadRows(page)
+    } catch (e: any) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSavingRow(false)
+    }
+  }
+
+  const handleDeleteRow = async (row: string[]) => {
+    if (!sourceId || !table || schema === null) return
+    const key: Record<string, string | null> = {}
+    pkColumns.forEach((c) => {
+      key[c.name] = cellValue(row, c.name)
+    })
+    try {
+      const res = await deleteRow(sourceId, { schema, table, key })
+      message.success(`已删除（影响 ${res.affected} 行）`)
+      void loadRows(page)
+    } catch (e: any) {
+      message.error(e?.message || '删除失败')
+    }
+  }
+
+  const dataColumns: TableColumnsType<string[]> = useMemo(() => {
+    const cols: TableColumnsType<string[]> = (pageData?.columns ?? []).map((c) => ({
+      title: (
+        <a onClick={() => sortBy(c)} title="点击按该列排序">
+          {c}
+          {page.sortColumn === c ? (page.sortOrder === 'ASC' ? ' ↑' : ' ↓') : ''}
+        </a>
+      ),
+      dataIndex: c,
+      key: c,
+      ellipsis: true,
+      render: (_: unknown, row: string[]) => {
+        const v = row[pageData!.columns.indexOf(c)]
+        return v == null ? <span style={{ color: '#bbb' }}>NULL</span> : v
+      },
+    }))
+    if (canEditStructure) {
+      cols.push({
+        title: '操作',
+        key: '__actions',
+        fixed: 'right',
+        width: 130,
+        render: (_: unknown, row: string[]) => (
+          <Space size={4}>
+            <Button size="small" type="link" icon={<EditOutlined />} onClick={() => openUpdate(row)}>
+              编辑
+            </Button>
+            <Popconfirm
+              title="确认删除这一行？"
+              okText="删除"
+              cancelText="取消"
+              onConfirm={() => void handleDeleteRow(row)}
+            >
+              <Button size="small" type="link" danger icon={<DeleteOutlined />}>删除</Button>
+            </Popconfirm>
+          </Space>
         ),
-        dataIndex: c,
-        key: c,
-        ellipsis: true,
-        render: (_: unknown, row: string[]) => row[pageData!.columns.indexOf(c)],
-      })),
+      })
+    }
+    return cols
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pageData, page.sortColumn, page.sortOrder],
-  )
+  }, [pageData, page.sortColumn, page.sortOrder, canEditStructure])
 
   const columnRows: TableColumnsType<ColumnMeta> = useMemo(
     () => [
@@ -233,7 +432,9 @@ export default function BrowserPage() {
             style={{ minWidth: 180 }}
             value={schema ?? undefined}
             onChange={(v) => { setSchema(v); setTable(null) }}
-            options={schemas.map((s) => ({ value: s.name, label: s.name }))}
+            options={schemas.length > 0
+              ? schemas.map((s) => ({ value: s.name, label: s.name }))
+              : [{ value: '', label: '(默认库)' }]}
             placeholder="选择库"
             notFoundContent={loadingTrees ? <Spin size="small" /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />}
           />
@@ -251,40 +452,92 @@ export default function BrowserPage() {
 
       <Card
         size="small"
-        title={table ? `${schema}.${table}` : '选择一张表'}
+        title={table ? `${schema ? `${schema}.` : ''}${table}` : '选择一张表'}
         extra={
           table && (
             <Button
               icon={<ReloadOutlined />}
               size="small"
-              onClick={() => pageData && void loadRows({ ...page, schema: schema!, table })}
+              onClick={() => pageData && void loadRows({ ...page, schema: schema ?? '', table })}
             >
               刷新
             </Button>
           )
         }
       >
-        <Table
-          size="small"
-          rowKey="name"
-          loading={loadingTrees}
-          columns={[
-            { title: '名称', dataIndex: 'name', key: 'name' },
-            { title: '类型', dataIndex: 'kind', key: 'kind', width: 80 },
-            { title: '备注', dataIndex: 'remark', key: 'remark', ellipsis: true },
-          ]}
-          dataSource={tables}
-          pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }}
-          rowClassName={(r) => (r.name === table ? 'ant-table-row-selected' : '')}
-          onRow={(r) => ({ onClick: () => setTable(r.name), style: { cursor: 'pointer' } })}
-          locale={{ emptyText: '该库下没有表' }}
-          scroll={{ y: 240 }}
-        />
+        <Space direction="vertical" style={{ width: '100%' }} size={8}>
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索表名"
+            style={{ maxWidth: 320 }}
+            value={tableKeyword}
+            onChange={(e) => setTableKeyword(e.target.value)}
+          />
+          <Table
+            size="small"
+            rowKey="name"
+            loading={loadingTrees}
+            columns={[
+              { title: '名称', dataIndex: 'name', key: 'name' },
+              { title: '类型', dataIndex: 'kind', key: 'kind', width: 80 },
+              { title: '备注', dataIndex: 'remark', key: 'remark', ellipsis: true },
+            ]}
+            dataSource={filteredTables}
+            pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }}
+            rowClassName={(r) => (r.name === table ? 'ant-table-row-selected' : '')}
+            onRow={(r) => ({ onClick: () => setTable(r.name), style: { cursor: 'pointer' } })}
+            locale={{ emptyText: '该库下没有表' }}
+            scroll={{ y: 240 }}
+          />
+        </Space>
       </Card>
 
-      {table && schema && sourceId && (
+      {table && schema !== null && sourceId && (
         <Card size="small">
           <Tabs
+            tabBarExtraContent={
+              <Space>
+                {caps?.canWrite && (
+                  <Button
+                    size="small"
+                    icon={<PlusOutlined />}
+                    disabled={!canEditStructure}
+                    title={pkColumns.length === 0 ? '该表无主键，暂不支持行编辑' : undefined}
+                    onClick={openInsert}
+                  >
+                    新增行
+                  </Button>
+                )}
+                <Dropdown
+                  disabled={!!exporting}
+                  menu={{
+                    items: [
+                      { key: 'csv', label: '导出 CSV' },
+                      { key: 'json', label: '导出 JSON' },
+                      { key: 'sql', label: '导出 SQL（INSERT）' },
+                    ],
+                    onClick: ({ key }) => void handleExport(key as 'csv' | 'json' | 'sql'),
+                  }}
+                >
+                  <Button size="small" icon={<DownloadOutlined />} loading={!!exporting}>
+                    导出
+                  </Button>
+                </Dropdown>
+                <Button
+                  size="small"
+                  icon={<CodeOutlined />}
+                  onClick={() => navigate('/z-dms/console', {
+                    state: {
+                      sourceId,
+                      sql: `SELECT * FROM ${schema ? `${schema}.` : ''}${table}`,
+                    },
+                  })}
+                >
+                  在 SQL 控制台打开
+                </Button>
+              </Space>
+            }
             items={[
               {
                 key: 'data',
@@ -383,6 +636,62 @@ export default function BrowserPage() {
           />
         </Card>
       )}
+
+      <Modal
+        open={editOpen}
+        width={640}
+        title={editMode === 'insert' ? `新增行 · ${schema ? `${schema}.` : ''}${table}` : `编辑行 · ${schema ? `${schema}.` : ''}${table}`}
+        onCancel={() => setEditOpen(false)}
+        onOk={() => void handleSaveRow()}
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={savingRow}
+        destroyOnClose={false}
+      >
+        {editMode === 'update' && pkColumns.length > 0 && (
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            定位主键：{pkColumns.map((c) => `${c.name}=${editKey[c.name] ?? 'NULL'}`).join('，')}
+          </Typography.Paragraph>
+        )}
+        {editMode === 'insert' && (
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            提示：留空使用数据库默认值 / NULL；需要显式 NULL 时勾选对应字段的 NULL。
+          </Typography.Paragraph>
+        )}
+        <Form form={editForm} layout="vertical" size="small">
+          {currentColumns
+            .filter((c) => editMode === 'insert' || !c.primaryKey)
+            .map((c) => (
+              <Form.Item
+                key={c.name}
+                label={`${c.name} · ${c.typeName}${c.primaryKey ? ' (PK)' : ''}${c.autoIncrement ? ' (自增)' : ''}`}
+              >
+                <Space.Compact style={{ width: '100%' }}>
+                  <Form.Item name={['values', c.name]} noStyle>
+                    <Input
+                      disabled={!!nullFlags[c.name] || (editMode === 'insert' && c.autoIncrement)}
+                      placeholder={nullFlags[c.name] ? 'NULL' : c.defaultValue ? `默认：${c.defaultValue}` : ''}
+                    />
+                  </Form.Item>
+                  {c.nullable && (
+                    <Checkbox
+                      checked={!!nullFlags[c.name]}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setNullFlags((cur) => ({ ...cur, [c.name]: checked }))
+                        if (checked) {
+                          editForm.setFieldValue(['values', c.name], '')
+                        }
+                      }}
+                    >
+                      NULL
+                    </Checkbox>
+                  )}
+                </Space.Compact>
+              </Form.Item>
+            ))}
+        </Form>
+      </Modal>
     </Space>
   )
 }

@@ -44,7 +44,8 @@ z-dms 就是给第 1、3 套收口的底座 —— **一个 core 两种暴露**�
 - **形态 B（组织级 web 管控）**：admin + `_frontend`，集中登记/测连接/授权/审计/变更历史
   —— **已交付（`TASK-20261012-012`，见下文「形态 B」）**；
 - **形态 B 增强（本轮）**：权限管控接同集群 z-ctc（4A 中心，**默认开启、可关闭**）+
-  数据浏览（库表结构 / 表数据分页）+ SQL 控制台（真执行、双层写闸、执行留痕）。
+  数据浏览（库表结构 / 表数据分页 / 行增删改 / CSV·JSON·SQL 导出）+ SQL 控制台（多标签真执行、双层写闸、脚本导入、执行留痕），
+  对标 Adminer / pgAdmin 的全能库操作台；JDBC 连接覆盖 **MySQL / MariaDB / PostgreSQL / SQL Server / Oracle / H2 / SQLite**。
 
 > 两种形态**共用同一份 `z-dms-core`**（不是两份代码）：形态 A 的宿主与形态 B 的管控台
 > 建池、探活、换绑、落库走的都是 core 里那套 `DataSourceService`。
@@ -79,14 +80,14 @@ z-dms/
 | `model` | `DataSourceDef` / `DataSourceType` / `Credential` / `DataSourceHealth` / `DataSourceProbeResult` / `DataSourceHealthReport` |
 | `support` | `DataSourceDefValidator`（写入口闸）/ `SensitivePropertyKeys`（敏感键名清单）/ `DataSourceDefJson` |
 | `credential` | `CredentialResolver`（SPI）/ `CredentialResolveException` |
-| `pool` | `DataSourcePool` / `DataSourcePoolFactory` / `DruidDataSourcePool` / `DefaultDataSourcePoolFactory` |
+| `pool` | `DataSourcePool` / `DataSourcePoolFactory` / `DruidDataSourcePool` / `DefaultDataSourcePoolFactory` / `DbDialect`（多数据库方言：URL 拼装、默认端口、驱动匹配、校验语句） |
 | `registry` | `DataSourceRegistry`（换绑关旧池） |
 | `health` | `DataSourceHealthProber`（带超时的真探活） |
 | `store` | `DataSourceDefStore` / `JdbcDataSourceDefStore`（MySQL 落库） |
 | `event` | `DataSourceChangeEvent` / `DataSourceChangeListener` / `DataSourceChangePublisher` |
 | `cache` | `DataSourceDefinitionCache`（本地定义缓存） |
 | `service` | `DataSourceService`（登记链：校验 → 建池 → 探活 → 换绑 → 缓存 → 落库 → 广播） |
-| `explorer` | 数据浏览与 SQL 控制台内核（纯 Java 8）：`SchemaExplorer`（元数据浏览，防注入靠「真实拼写解析」）/ `TableDataReader`（分页，列白名单 + 参数化）/ `SqlStatementGuard`（只读闸 / 多语句 / 长度）/ `SqlExecutor`（超时 + 行数截流） |
+| `explorer` | 数据浏览与 SQL 控制台内核（纯 Java 8）：`SchemaExplorer`（元数据浏览，防注入靠「真实拼写解析」；DDL 跨库：MySQL `SHOW CREATE TABLE` / SQLite `sqlite_master` / 其余按元数据重建）/ `TableDataReader`（分页，列白名单 + 参数化，按方言生成分页，PostgreSQL 等强类型库按字段类型绑定）/ `TableDataEditor`（按主键行增删改）/ `TableDataExporter`（CSV·JSON·SQL 导出）/ `SqlScriptSplitter`（多语句脚本拆分）/ `SqlStatementGuard`（只读闸 / 多语句 / 长度）/ `SqlExecutor`（超时 + 行数截流） |
 
 ---
 
@@ -160,7 +161,7 @@ try (Connection conn = dataSourceService.require("ds-main").getConnection()) {
 | `z.dms.config.*` | z-config 推送通道（`enabled` / `publish` / `server-addr` / `namespace` / `group` / `data-id`） |
 | `z.dms.auth.*` | 权限管控（**默认开**）：`enabled` / `ctc-base-url`（4A 中心地址）/ `app-code`（默认 `z-dms`）/ `cache-ttl-ms` |
 | `sso.*` | z-ctc-sso 登录态链路：`ctc-base-url`、`token-cookie-names`；`intercept-paths: []` 把官方拦截器置空（唯一闸门是 DMS-GATE） |
-| `z.dms.console.*` | 数据浏览与 SQL 控制台（admin）：`write-enabled`（默认 false）/ `max-rows` / `timeout-seconds` / `max-sql-length` / `max-page-size` / `history-limit` |
+| `z.dms.console.*` | 数据浏览与 SQL 控制台（admin）：`write-enabled`（默认 false）/ `max-rows` / `timeout-seconds` / `max-sql-length` / `max-page-size` / `history-limit` / `max-import-statements` / `max-import-length` |
 
 ---
 
@@ -250,7 +251,7 @@ cd _frontend/z-dms-suit && npm install && npm run build
 |---|---|---|
 | `id` | 数据源稳定标识 | 必填；建后不可改；删除后不复用 |
 | `name` | 展示名 | 必填 |
-| `type` | `JDBC` / `MEMORY` / `CSV` / `HTTP` / `SQL` | **当前只有 JDBC 的连接工厂落地**，其余类型在界面上置灰 |
+| `type` | `JDBC` / `MEMORY` / `CSV` / `HTTP` / `SQL` | **当前只有 JDBC 的连接工厂落地**，其余类型在界面上置灰；JDBC 内置 7 种数据库驱动，用 `properties.db-type`（mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite）选择方言，缺省按 `jdbc-url` 或驱动推断，再缺省 MySQL |
 | `credentialRef` | 凭据引用（`<group>/<key>`，指向 z-mist 键名） | JDBC 必填；**界面上只有这一个下拉选择器，没有口令输入框** |
 | `properties` | 非敏感连接属性（host / port / database / 池参数…） | 出现敏感键 ⇒ **写入口直接拒绝**（`DataSourceDefValidator`，不静默丢弃，报错只列键名不带值） |
 
@@ -298,9 +299,15 @@ cd _frontend/z-dms-suit && npm install && npm run build
 | GET | `/api/dms/explorer/{id}/schemas` | 库清单 | `DMS_SCHEMA_VIEW` |
 | GET | `/api/dms/explorer/{id}/tables` | 表 / 视图清单 | `DMS_SCHEMA_VIEW` |
 | GET | `/api/dms/explorer/{id}/table` | 表结构（字段 / 索引 / 建表语句） | `DMS_SCHEMA_VIEW` |
+| GET | `/api/dms/explorer/capabilities` | 浏览页能力位（写开关 / canWrite / 单页上限） | 登录即可 |
 | POST | `/api/dms/explorer/{id}/rows` | 表数据分页（筛选 + 排序） | `DMS_DATA_VIEW` |
-| GET | `/api/dms/console/capabilities` | 控制台能力位（写开关 / 上限） | 登录即可 |
+| POST | `/api/dms/explorer/{id}/rows/insert` | 新增一行（按字段绑定，空字段走默认值） | `DMS_DATA_VIEW` + `DMS_SQL_WRITE` + 写开关 |
+| POST | `/api/dms/explorer/{id}/rows/update` | 按完整主键修改一行（无主键表拒绝） | `DMS_DATA_VIEW` + `DMS_SQL_WRITE` + 写开关 |
+| POST | `/api/dms/explorer/{id}/rows/delete` | 按完整主键删除一行 | `DMS_DATA_VIEW` + `DMS_SQL_WRITE` + 写开关 |
+| POST | `/api/dms/explorer/{id}/export` | 导出当前筛选/排序结果为 CSV / JSON / SQL INSERT（带行数上限） | `DMS_DATA_VIEW` |
+| GET | `/api/dms/console/capabilities` | 控制台能力位（写开关 / canWrite / 上限 / 导入上限） | 登录即可 |
 | POST | `/api/dms/console/execute` | 执行一条 SQL（真执行） | `DMS_SQL_EXECUTE`（写另需 `DMS_SQL_WRITE`） |
+| POST | `/api/dms/console/import` | 导入 SQL 脚本（顶层分号拆分逐条执行，任一失败即停并回报名次） | `DMS_SQL_EXECUTE` + `DMS_SQL_WRITE` + 写开关 |
 | GET | `/api/dms/console/history` | SQL 执行历史 | `DMS_AUDIT_VIEW` |
 
 返回体统一 `{code, data, message}`（`code=200` 成功；401 未登录 / 403 无权限 / 400 参数与语句问题）。
@@ -341,9 +348,12 @@ cd _frontend/z-dms-suit && npm install && npm run build
 
 ### 数据浏览（phpMyAdmin 的「结构 + 内容」两屏）
 
-- 选数据源 → 选库 → 选表 → **数据**（分页、点击列头排序、按字段筛选）与**结构**（字段 / 索引 / 建表语句）两个页签；
+- 选数据源 → 选库 →（表名搜索）→ 选表 → **数据**（分页、点击列头排序、按字段筛选、行新增/编辑/删除）与**结构**（字段 / 索引 / 跨库建表语句）两个页签；
+- **多数据库**：`DbDialect` 统一 7 种方言的 URL / 默认端口 / 驱动 / 校验语句 / 驱动配套检查；表名匹配兼容大小写敏感元数据（H2 / Oracle 大写、PostgreSQL 小写）；分页子句按方言生成（SQL Server / Oracle 用 `OFFSET..FETCH`）；过滤与行写入按字段类型绑定参数（兼容 PostgreSQL 等强类型库）；
+- **行编辑守卫**：写请求与 SQL 写共用「服务端写开关 + `DMS_SQL_WRITE`」闸；UPDATE / DELETE 必须命中完整主键、无主键表直接拒绝；字段名只认元数据白名单，值全部参数化；每次写都记使用流水；
+- **导出**：当前筛选 / 排序条件导出 CSV（带 UTF-8 BOM）、JSON、SQL INSERT 脚本，服务端限制导出上限（默认 5 万行 / 硬顶 20 万行）；
 - **防注入三件套**：表名先在元数据里解析成**真实拼写**才拼 SQL（`requireTable`，查不到就明确报错）；列名走**白名单**（元数据里查到的才允许进 WHERE / ORDER BY）；筛选值一律 `PreparedStatement` 参数化；
-- MySQL 8 驱动 `databaseTerm=CATALOG` 的坑已处理（库名先按 catalog 查、空了再按 schemaPattern，两套摆法都兼容）；
+- MySQL 8 驱动 `databaseTerm=CATALOG` 的坑已处理（库名先按 catalog 查、空了再按 schemaPattern，两套摆法都兼容）；默认库优先取 `Connection#getSchema()`（PostgreSQL / H2 / SQL Server / Oracle），否则取 catalog（MySQL / MariaDB）；
 - 值统一转展示字符串：二进制 → `<binary N>`，超长 → 截断到 4096 字符（不把 1GB 的 blob 拖进浏览器）。
 
 ### SQL 控制台（真执行，不是回显）
@@ -355,6 +365,8 @@ cd _frontend/z-dms-suit && npm install && npm run build
 | 多语句闸 | 剥注释与字面量后出现第二个语句头 ⇒ 拒 |
 | 超时 / 行数 / 长度 | `setQueryTimeout`（默认 30s）+ `setMaxRows(max+1)`（驱动层截流，截断如实告知）+ 单语句 10000 字符 |
 | 摘要与留痕 | 每次执行写**使用流水**（digest 摘要）+ **执行历史**（`z_dms_sql_history`，原文 + 成败 + 耗时 + 根因），失败也留痕 |
+| 多标签 / 历史 / 导出 | 前端查询页签（可增删）、执行结果导出 CSV / JSON、执行历史一键载入编辑器 |
+| 脚本导入 | 前端「导入 SQL 脚本」/ `POST /api/dms/console/import`：`SqlScriptSplitter` 按顶层分号拆分（跳过字符串、注释、反引号标识符、PostgreSQL 美元引号），逐条过语句闸并执行；单次条数 / 整份长度有上限；每步都进执行历史与使用流水 |
 
 > 闸**分析的替身**（字面量抹成 `?`）只用于判定；真正执行的永远是**用户提交的原始语句**。
 

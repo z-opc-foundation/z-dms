@@ -86,6 +86,10 @@
         <central-publishing-plugin.version>0.8.0</central-publishing-plugin.version>
         <versions-maven-plugin.version>2.17.1</versions-maven-plugin.version>
         <h2.version>2.2.224</h2.version>
+        <postgresql.version>42.7.4</postgresql.version>
+        <mariadb.version>3.5.1</mariadb.version>
+        <mssql.version>12.8.1.jre11</mssql.version>
+        <sqlite.version>3.49.1.0</sqlite.version>
     </properties>
 
     <dependencyManagement>

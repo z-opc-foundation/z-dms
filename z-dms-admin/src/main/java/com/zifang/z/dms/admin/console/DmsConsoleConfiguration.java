@@ -5,6 +5,8 @@ import com.zifang.z.dms.core.explorer.DmsConnectionProvider;
 import com.zifang.z.dms.core.explorer.SchemaExplorer;
 import com.zifang.z.dms.core.explorer.SqlExecutor;
 import com.zifang.z.dms.core.explorer.SqlStatementGuard;
+import com.zifang.z.dms.core.explorer.TableDataEditor;
+import com.zifang.z.dms.core.explorer.TableDataExporter;
 import com.zifang.z.dms.core.explorer.TableDataReader;
 import com.zifang.z.dms.core.service.DataSourceService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -44,6 +46,26 @@ public class DmsConsoleConfiguration {
         TableDataReader reader = new TableDataReader(connectionProvider, schemaExplorer);
         reader.setMaxPageSize(props.getMaxPageSize());
         return reader;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public TableDataEditor dmsTableDataEditor(DmsConnectionProvider connectionProvider,
+                                              SchemaExplorer schemaExplorer,
+                                              DmsConsoleProperties props) {
+        TableDataEditor editor = new TableDataEditor(connectionProvider, schemaExplorer);
+        editor.setQueryTimeoutSeconds(props.getTimeoutSeconds());
+        return editor;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public TableDataExporter dmsTableDataExporter(DmsConnectionProvider connectionProvider,
+                                                  SchemaExplorer schemaExplorer,
+                                                  DmsConsoleProperties props) {
+        TableDataExporter exporter = new TableDataExporter(connectionProvider, schemaExplorer);
+        exporter.setQueryTimeoutSeconds(Math.max(30, props.getTimeoutSeconds() * 2));
+        return exporter;
     }
 
     @Bean

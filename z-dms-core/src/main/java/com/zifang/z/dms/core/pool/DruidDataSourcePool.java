@@ -44,7 +44,8 @@ public class DruidDataSourcePool implements DataSourcePool {
 
     private static DruidDataSource build(DataSourceDef def, Credential credential) {
         Map<String, String> props = def.getProperties();
-        String url = resolveUrl(props);
+        DbDialect dialect = DbDialect.resolve(props);
+        String url = resolveUrl(props, dialect);
         String driver = trimToNull(props.get("driver-class-name"));
 
         // 护栏 2：驱动与 URL 的配套性要在建池之前判。
@@ -77,7 +78,7 @@ public class DruidDataSourcePool implements DataSourcePool {
         ds.setTimeBetweenConnectErrorMillis(longProp(props, "time-between-connect-error-millis", 60000L));
         // 保活口径（与 z-boot 一致）
         ds.setTestWhileIdle(true);
-        ds.setValidationQuery("SELECT 1");
+        ds.setValidationQuery(dialect.getValidationQuery());
         ds.setKeepAlive(true);
         ds.setTimeBetweenEvictionRunsMillis(30000L);
         ds.setMinEvictableIdleTimeMillis(60000L);
@@ -87,10 +88,14 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     /**
-     * 解析连接串：显式 {@code jdbc-url} 优先，否则用 host/port/database 拼。
+     * 解析连接串：显式 {@code jdbc-url} 优先，否则按方言用 host/port/database 拼。
      * <p>两者都拿不到 ⇒ 抛异常（护栏 1）。
      */
     public static String resolveUrl(Map<String, String> props) {
+        return resolveUrl(props, DbDialect.resolve(props));
+    }
+
+    private static String resolveUrl(Map<String, String> props, DbDialect dialect) {
         String url = trimToNull(props.get("jdbc-url"));
         if (url == null) {
             url = trimToNull(props.get("url"));
@@ -104,19 +109,23 @@ public class DruidDataSourcePool implements DataSourcePool {
         }
         String host = trimToNull(props.get("host"));
         String database = trimToNull(props.get("database"));
-        if (host == null || database == null) {
+        if (database == null || (!dialect.isEmbedded() && host == null)) {
             throw new IllegalStateException(
                     "z-dms 拒绝建池：数据源没有可用的连接串 —— properties 里既没有 jdbc-url，"
-                            + "也没有同时给出 host 与 database。拒绝拼默认串 jdbc:mysql://localhost:3306/"
-                            + "（无库名）：实测那样进程带着 0 条可用连接起来、健康检查照样回 UP，"
+                            + "也没有给出足够的 host/database（方言 " + dialect.getType() + "）。"
+                            + "拒绝拼默认串（无库名）：实测那样进程带着 0 条可用连接起来、健康检查照样回 UP，"
                             + "第一条业务查询才 Connection refused。");
         }
-        int port = intProp(props, "port", 3306);
-        return "jdbc:mysql://" + host + ":" + port + "/" + database + URL_PARAMS;
+        int port = dialect.isEmbedded() ? intProp(props, "port", 0)
+                : intProp(props, "port", dialect.getDefaultPort());
+        if (dialect.getDefaultPort() > 0 && port <= 0) {
+            port = dialect.getDefaultPort();
+        }
+        return dialect.buildUrl(host, port, database);
     }
 
     /**
-     * 驱动与 URL 的配套性检查（对齐 z-lc {@code DataSourceConfigGuard#driverUrlMismatch} 的口径）。
+     * 驱动与 URL 的配套性检查（按方言口径，覆盖 MySQL/PostgreSQL/SQL Server/Oracle/H2/SQLite）。
      *
      * @return 不配套时给出说明；配套或无法判定时返回 null
      */
@@ -124,17 +133,12 @@ public class DruidDataSourcePool implements DataSourcePool {
         if (driver == null || url == null) {
             return null;
         }
-        String d = driver.toLowerCase();
-        String u = url.toLowerCase();
-        boolean mysqlDriver = d.contains("mysql") || d.contains("mariadb");
-        boolean mysqlUrl = u.startsWith("jdbc:mysql:") || u.startsWith("jdbc:mariadb:");
-        boolean h2Driver = d.contains("h2");
-        boolean h2Url = u.startsWith("jdbc:h2:");
-        if (h2Driver && mysqlUrl) {
-            return "驱动是 H2 而连接串是 MySQL";
+        DbDialect urlDialect = DbDialect.fromJdbcUrl(url);
+        if (urlDialect == null) {
+            return null;
         }
-        if (mysqlDriver && h2Url) {
-            return "驱动是 MySQL 而连接串是 H2";
+        if (!urlDialect.driverMatches(driver)) {
+            return "驱动 " + driver + " 与连接串方言 " + urlDialect.getType() + " 不配套";
         }
         return null;
     }

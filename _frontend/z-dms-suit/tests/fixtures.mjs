@@ -9,6 +9,7 @@ export const businessFixtures = {
   '/api/dms/changes': [{ id: 1, datasourceId: source.id, changeType: 'REGISTER', operator: 'Fixture operator', changedAt: 1700000000000, beforeValue: null, afterValue: JSON.stringify(source) }],
   '/api/dms/audit': [{ category: 'CHANGE', datasourceId: source.id, action: 'REGISTER', operator: 'Fixture operator', success: true, occurredAt: 1700000000000 }],
   '/api/dms/explorer/sources': [{ id: source.id, name: source.name, type: source.type }],
+  '/api/dms/explorer/capabilities': { writeEnabled: false, canWrite: false, maxPageSize: 500 },
   '/api/dms/explorer/fixture-source/schemas': [{ name: 'fixture_schema', kind: 'SCHEMA' }],
   '/api/dms/explorer/fixture-source/tables': [{ name: 'fixture_table', kind: 'TABLE' }],
   '/api/dms/console/capabilities': { writeEnabled: false, maxRows: 100, maxSqlLength: 1000, timeoutSeconds: 5 },

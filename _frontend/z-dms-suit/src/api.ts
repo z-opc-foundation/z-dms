@@ -4,15 +4,19 @@ import type {
   AuditEntry,
   ChangeRecord,
   ConsoleCapabilities,
+  ExplorerCapabilities,
   ExplorerSource,
   MeInfo,
   PermissionPointInfo,
   ProbeResult,
+  RowMutation,
+  RowMutationResult,
   SchemaNode,
   SourceForm,
   SourceItem,
   SqlExecutionView,
   SqlHistoryRecord,
+  SqlImportResult,
   TableDetail,
   TablePage,
   TableQuery,
@@ -150,6 +154,11 @@ export function listExplorerSources(): Promise<ExplorerSource[]> {
   return call<ExplorerSource[]>(() => http.get('/dms/explorer/sources'))
 }
 
+/** 浏览页能力位（是否允许行编辑 / 导入）。 */
+export function explorerCapabilities(): Promise<ExplorerCapabilities> {
+  return call<ExplorerCapabilities>(() => http.get('/dms/explorer/capabilities'))
+}
+
 /** 某数据源的库清单。 */
 export function listSchemas(sourceId: string): Promise<SchemaNode[]> {
   return call<SchemaNode[]>(() =>
@@ -181,6 +190,42 @@ export function tableRows(sourceId: string, query: TableQuery): Promise<TablePag
   )
 }
 
+/** 新增一行（需要服务端写开关 + DMS_SQL_WRITE）。 */
+export function insertRow(sourceId: string, mutation: RowMutation): Promise<RowMutationResult> {
+  return call<RowMutationResult>(() =>
+    http.post(`/dms/explorer/${encodeURIComponent(sourceId)}/rows/insert`, mutation),
+  )
+}
+
+/** 按主键修改一行。 */
+export function updateRow(sourceId: string, mutation: RowMutation): Promise<RowMutationResult> {
+  return call<RowMutationResult>(() =>
+    http.post(`/dms/explorer/${encodeURIComponent(sourceId)}/rows/update`, mutation),
+  )
+}
+
+/** 按主键删除一行。 */
+export function deleteRow(sourceId: string, mutation: RowMutation): Promise<RowMutationResult> {
+  return call<RowMutationResult>(() =>
+    http.post(`/dms/explorer/${encodeURIComponent(sourceId)}/rows/delete`, mutation),
+  )
+}
+
+/** 导出表数据（csv / json / sql），返回文件 Blob。 */
+export function exportTable(
+  sourceId: string,
+  query: TableQuery,
+  format: 'csv' | 'json' | 'sql',
+): Promise<Blob> {
+  return call<Blob>(() =>
+    http.post(
+      `/dms/explorer/${encodeURIComponent(sourceId)}/export`,
+      { query, format },
+      { responseType: 'blob', timeout: 120000 },
+    ),
+  )
+}
+
 /* ────────────────────────── SQL 控制台 ────────────────────────── */
 
 /** 控制台能力位（写开关、上限）。 */
@@ -193,6 +238,11 @@ export function executeSql(sourceId: string, sql: string, maxRows?: number): Pro
   return call<SqlExecutionView>(() =>
     http.post('/dms/console/execute', { sourceId, sql, maxRows }),
   )
+}
+
+/** 导入 SQL 脚本（多语句顺序执行；写闸与写权限同单条写语句）。 */
+export function importSql(sourceId: string, sql: string): Promise<SqlImportResult> {
+  return call<SqlImportResult>(() => http.post('/dms/console/import', { sourceId, sql }))
 }
 
 /** SQL 执行历史。 */

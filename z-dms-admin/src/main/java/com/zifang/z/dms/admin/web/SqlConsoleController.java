@@ -1,5 +1,6 @@
 package com.zifang.z.dms.admin.web;
 
+import com.zifang.z.dms.admin.audit.AuditTrailService;
 import com.zifang.z.dms.admin.auth.DmsCurrentUser;
 import com.zifang.z.dms.admin.auth.DmsPermissionDeniedException;
 import com.zifang.z.dms.admin.auth.DmsPermissionPoint;
@@ -10,6 +11,7 @@ import com.zifang.z.dms.admin.store.JdbcSqlHistoryStore.SqlHistoryRecord;
 import com.zifang.z.dms.admin.web.dto.ApiResult;
 import com.zifang.z.dms.core.explorer.SqlExecutionResult;
 import com.zifang.z.dms.core.explorer.SqlExecutor;
+import com.zifang.z.dms.core.explorer.SqlScriptSplitter;
 import com.zifang.z.dms.core.explorer.SqlStatementGuard;
 import com.zifang.z.dms.core.service.DataSourceService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,7 +23,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -49,30 +53,36 @@ public class SqlConsoleController {
     private final DmsConsoleProperties consoleProps;
     private final DmsPermissionService permissionService;
     private final JdbcSqlHistoryStore historyStore;
+    private final AuditTrailService auditTrailService;
 
     public SqlConsoleController(DataSourceService dataSourceService,
                                 SqlExecutor sqlExecutor,
                                 SqlStatementGuard guard,
                                 DmsConsoleProperties consoleProps,
                                 DmsPermissionService permissionService,
-                                JdbcSqlHistoryStore historyStore) {
+                                JdbcSqlHistoryStore historyStore,
+                                AuditTrailService auditTrailService) {
         this.dataSourceService = dataSourceService;
         this.sqlExecutor = sqlExecutor;
         this.guard = guard;
         this.consoleProps = consoleProps;
         this.permissionService = permissionService;
         this.historyStore = historyStore;
+        this.auditTrailService = auditTrailService;
     }
 
     /** 控制台能力位（前端决定编辑器上方提示与按钮显隐）。 */
     @GetMapping("/capabilities")
     public ApiResult<Map<String, Object>> capabilities(HttpServletRequest request) {
-        permissionService.currentUser(request);
+        DmsCurrentUser user = permissionService.currentUser(request);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("writeEnabled", consoleProps.isWriteEnabled());
+        out.put("canWrite", consoleProps.isWriteEnabled()
+                && permissionService.hasAny(user, DmsPermissionPoint.DMS_SQL_WRITE));
         out.put("maxRows", consoleProps.getMaxRows());
         out.put("maxSqlLength", consoleProps.getMaxSqlLength());
         out.put("timeoutSeconds", consoleProps.getTimeoutSeconds());
+        out.put("maxImportStatements", consoleProps.getMaxImportStatements());
         return ApiResult.ok(out);
     }
 
@@ -98,12 +108,17 @@ public class SqlConsoleController {
         }
         String operator = permissionService.operatorOf(request);
         SqlExecutionResult result;
+        long start = System.currentTimeMillis();
         try {
             result = sqlExecutor.execute(body.getSourceId(), body.getSql(), body.getMaxRows(), allowWrite);
             record(body, kind.name(), operator, true, result, null);
+            auditTrailService.recordUsage(body.getSourceId(), "SQL_EXECUTE", operator, true,
+                    kind.name() + " " + result.getDigest(), result.getLatencyMs());
         } catch (RuntimeException e) {
             record(body, kind.name(), operator, false, null,
                     e.getClass().getSimpleName() + ": " + e.getMessage());
+            auditTrailService.recordUsage(body.getSourceId(), "SQL_EXECUTE", operator, false,
+                    kind.name() + " " + trim(e.getMessage()), System.currentTimeMillis() - start);
             throw e;
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -119,6 +134,100 @@ public class SqlConsoleController {
         return ApiResult.ok(out);
     }
 
+    /**
+     * SQL 脚本导入：按顶层分号拆成多条语句顺序执行（DDL / DML 脚本）。
+     * 写通道与单条写语句同闸：write-enabled + DMS_SQL_WRITE；任一条失败即停并回报位置。
+     */
+    @PostMapping("/import")
+    public ApiResult<Map<String, Object>> importScript(@RequestBody ExecuteRequest body,
+                                                       HttpServletRequest request) {
+        DmsCurrentUser user = permissionService.currentUser(request);
+        permissionService.require(user, DmsPermissionPoint.DMS_SQL_EXECUTE);
+        permissionService.require(user, DmsPermissionPoint.DMS_SQL_WRITE);
+        if (!consoleProps.isWriteEnabled()) {
+            throw new DmsPermissionDeniedException(
+                    "服务端未开启写执行（z.dms.console.write-enabled=false）");
+        }
+        if (body == null || body.getSourceId() == null || dataSourceService.find(body.getSourceId()) == null) {
+            throw new IllegalArgumentException("数据源未登记: " + (body == null ? null : body.getSourceId()));
+        }
+        String script = body.getSql();
+        if (script == null || script.trim().isEmpty()) {
+            throw new IllegalArgumentException("SQL 脚本不能为空");
+        }
+        if (script.length() > consoleProps.getMaxImportLength()) {
+            throw new IllegalArgumentException("SQL 脚本长度 " + script.length()
+                    + " 超过上限 " + consoleProps.getMaxImportLength() + " 字符");
+        }
+        List<String> statements = SqlScriptSplitter.split(script);
+        if (statements.isEmpty()) {
+            throw new IllegalArgumentException("脚本里没有可执行语句");
+        }
+        if (statements.size() > consoleProps.getMaxImportStatements()) {
+            throw new IllegalArgumentException("脚本包含 " + statements.size()
+                    + " 条语句，超过单次导入上限 " + consoleProps.getMaxImportStatements());
+        }
+        String operator = permissionService.operatorOf(request);
+        List<Map<String, Object>> results = new ArrayList<>();
+        long totalStart = System.currentTimeMillis();
+        long totalUpdated = 0;
+        int succeeded = 0;
+        for (int i = 0; i < statements.size(); i++) {
+            String stmt = statements.get(i);
+            int index = i + 1;
+            String kindName;
+            try {
+                kindName = guard.classify(guard.check(stmt, true)).name();
+            } catch (RuntimeException e) {
+                recordStatement(body.getSourceId(), stmt, "WRITE", operator, false, null,
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
+                auditTrailService.recordUsage(body.getSourceId(), "SQL_IMPORT", operator, false,
+                        "第 " + index + " 条校验失败: " + trim(e.getMessage()),
+                        System.currentTimeMillis() - totalStart);
+                throw new IllegalArgumentException("第 " + index + " 条语句校验失败（前 " + succeeded
+                        + " 条已成功）: " + e.getMessage(), e);
+            }
+            boolean allowWrite = "WRITE".equals(kindName);
+            try {
+                SqlExecutionResult result = sqlExecutor.execute(body.getSourceId(), stmt,
+                        body.getMaxRows(), allowWrite);
+                recordStatement(body.getSourceId(), stmt, kindName, operator, true, result, null);
+                auditTrailService.recordUsage(body.getSourceId(), "SQL_IMPORT", operator, true,
+                        "第 " + index + " 条 " + kindName + " " + result.getDigest(), result.getLatencyMs());
+                succeeded++;
+                if (!result.isHasResultSet()) {
+                    totalUpdated += Math.max(0, result.getUpdateCount());
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("index", index);
+                item.put("digest", result.getDigest());
+                item.put("statementKind", kindName);
+                item.put("hasResultSet", result.isHasResultSet());
+                item.put("updateCount", result.getUpdateCount());
+                item.put("rowCount", result.isHasResultSet() ? result.getRows().size() : result.getUpdateCount());
+                item.put("truncated", result.isTruncated());
+                item.put("latencyMs", result.getLatencyMs());
+                results.add(item);
+            } catch (RuntimeException e) {
+                recordStatement(body.getSourceId(), stmt, kindName, operator, false, null,
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
+                auditTrailService.recordUsage(body.getSourceId(), "SQL_IMPORT", operator, false,
+                        "第 " + index + " 条执行失败: " + trim(e.getMessage()),
+                        System.currentTimeMillis() - totalStart);
+                throw new IllegalStateException("第 " + index + " 条语句执行失败（前 " + succeeded
+                        + " 条已成功）: " + e.getMessage(), e);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sourceId", body.getSourceId());
+        out.put("total", statements.size());
+        out.put("succeeded", succeeded);
+        out.put("totalUpdateCount", totalUpdated);
+        out.put("totalLatencyMs", System.currentTimeMillis() - totalStart);
+        out.put("results", results);
+        return ApiResult.ok(out);
+    }
+
     /** 执行历史（谁的、何时、执行了什么、成败与耗时）。 */
     @GetMapping("/history")
     public ApiResult<?> history(@RequestParam(value = "datasourceId", required = false) String datasourceId,
@@ -131,11 +240,16 @@ public class SqlConsoleController {
 
     private void record(ExecuteRequest body, String kindName, String operator, boolean success,
                         SqlExecutionResult result, String error) {
+        recordStatement(body.getSourceId(), body.getSql(), kindName, operator, success, result, error);
+    }
+
+    private void recordStatement(String sourceId, String sql, String kindName, String operator,
+                                 boolean success, SqlExecutionResult result, String error) {
         SqlHistoryRecord r = new SqlHistoryRecord();
-        r.setDatasourceId(body.getSourceId());
+        r.setDatasourceId(sourceId);
         r.setOperator(operator);
-        r.setSqlDigest(SqlStatementGuard.digest(body.getSql(), 300));
-        r.setSqlText(body.getSql());
+        r.setSqlDigest(SqlStatementGuard.digest(sql, 300));
+        r.setSqlText(sql);
         r.setStatementKind(kindName);
         r.setSuccess(success);
         if (result != null) {
