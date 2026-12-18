@@ -63,6 +63,8 @@ public class DruidDataSourcePool implements DataSourcePool {
         ds.setPassword(credential.getPassword());
         if (driver != null) {
             ds.setDriverClassName(driver);
+        } else if (dialect == DbDialect.ZDB) {
+            ds.setDriverClassName(dialect.getDriverClass());
         }
         // ⚠️ 与 z-boot 约定的<b>一处刻意偏差</b>：z-boot 是「应用自身库」，用 initial-size=5 / min-idle=5
         // 保证进程一起来就有连接；z-dms 管的是<b>外部业务数据源</b>，那个库可能本来就连不通
@@ -226,7 +228,8 @@ public class DruidDataSourcePool implements DataSourcePool {
             return null;
         }
         String probeUrl = url;
-        if (!probeUrl.contains("connectTimeout=")) {
+        DbDialect dialect = DbDialect.fromJdbcUrl(probeUrl);
+        if (dialect != DbDialect.ZDB && !probeUrl.contains("connectTimeout=")) {
             probeUrl = probeUrl + (probeUrl.contains("?") ? "&" : "?") + "connectTimeout=2000&socketTimeout=3000";
         }
         long startNs = System.nanoTime();

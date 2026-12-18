@@ -25,7 +25,9 @@ public enum DbDialect {
     H2("h2", 9092, "org.h2.Driver", "jdbc:h2:",
             "", "SELECT 1", "h2", "h2"),
     SQLITE("sqlite", 0, "org.sqlite.JDBC", "jdbc:sqlite:",
-            "", "SELECT 1", "sqlite", "sqlite");
+            "", "SELECT 1", "sqlite", "sqlite"),
+    ZDB("zdb", 0, "com.zifang.z.db.jdbc.ZDbDriver", "jdbc:zdb:",
+            "", "SELECT 1", "zdb", "zdb", "z-db");
 
     private final String type;
     private final int defaultPort;
@@ -69,7 +71,7 @@ public enum DbDialect {
     }
 
     public boolean isEmbedded() {
-        return this == H2 || this == SQLITE;
+        return this == H2 || this == SQLITE || this == ZDB;
     }
 
     /** 按显式属性 / URL / 驱动推断方言；都不给时按 MySQL（兼容既有登记）。 */
@@ -82,7 +84,7 @@ public enum DbDialect {
                     return d;
                 }
                 throw new IllegalStateException("不支持的数据库方言 db-type=" + declared
-                        + "（支持：mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite）");
+                        + "（支持：mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite / zdb）");
             }
             String url = firstNonBlank(props.get("jdbc-url"), props.get("url"));
             if (url != null) {
@@ -127,6 +129,9 @@ public enum DbDialect {
         }
         if (u.startsWith("jdbc:sqlite:")) {
             return SQLITE;
+        }
+        if (u.startsWith("jdbc:zdb:")) {
+            return ZDB;
         }
         return null;
     }
@@ -193,6 +198,13 @@ public enum DbDialect {
         switch (this) {
             case SQLITE:
                 return jdbcPrefix + database;
+            case ZDB: {
+                String db = database == null ? "" : database.trim();
+                if (db.startsWith(jdbcPrefix)) {
+                    return db;
+                }
+                return jdbcPrefix + db;
+            }
             case H2:
                 if (host != null && !host.trim().isEmpty()) {
                     return "jdbc:h2:tcp://" + host.trim() + ":" + port + "/" + database;

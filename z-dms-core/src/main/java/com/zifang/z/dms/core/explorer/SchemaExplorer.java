@@ -464,8 +464,16 @@ public class SchemaExplorer {
             line.append(')');
             lines.add(line.toString());
         }
+        String product = null;
+        try {
+            product = conn.getMetaData().getDatabaseProductName();
+        } catch (SQLException ignored) {
+            // 元数据不可用时按多 schema 兜底展示
+        }
+        boolean omitSchema = product != null
+                && product.toLowerCase(java.util.Locale.ROOT).contains("z-db");
         StringBuilder sb = new StringBuilder();
-        if (rt.schema != null && !rt.schema.trim().isEmpty()) {
+        if (!omitSchema && rt.schema != null && !rt.schema.trim().isEmpty()) {
             sb.append("CREATE TABLE ").append(q).append(rt.schema).append(q).append('.')
                     .append(q).append(rt.table).append(q).append(" (\n");
         } else {

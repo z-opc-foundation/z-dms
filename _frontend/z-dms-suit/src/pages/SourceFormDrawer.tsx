@@ -40,6 +40,7 @@ const DB_DIALECTS: DialectOption[] = [
   { value: 'oracle', label: 'Oracle', port: '1521', hint: 'host / port / database（database 填服务名，默认端口 1521）' },
   { value: 'h2', label: 'H2（内嵌 / 服务）', port: '', hint: 'database 填 mem:xxx 或文件路径；host 留空走内嵌模式，填 host 走 tcp 模式' },
   { value: 'sqlite', label: 'SQLite（文件）', port: '', hint: 'database 填文件路径（如 /data/app.db）；host 可留空' },
+  { value: 'zdb', label: 'z-db（内嵌 / 文件）', port: '', hint: 'database 填 jdbc:zdb:file:/dir、jdbc:zdb:mem:xxx 或库目录；host 可留空' },
 ]
 const DEFAULT_PORTS = DB_DIALECTS.map((d) => d.port).filter(Boolean)
 
@@ -56,6 +57,7 @@ function inferDialect(props: Record<string, string>): string {
   if (url.startsWith('jdbc:oracle:')) return 'oracle'
   if (url.startsWith('jdbc:h2:')) return 'h2'
   if (url.startsWith('jdbc:sqlite:')) return 'sqlite'
+  if (url.startsWith('jdbc:zdb:')) return 'zdb'
   const driver = (props['driver-class-name'] || '').toLowerCase()
   if (driver.includes('mariadb')) return 'mariadb'
   if (driver.includes('postgres')) return 'postgresql'
@@ -63,6 +65,7 @@ function inferDialect(props: Record<string, string>): string {
   if (driver.includes('oracle')) return 'oracle'
   if (driver.includes('sqlite')) return 'sqlite'
   if (driver.includes('h2')) return 'h2'
+  if (driver.includes('zdb') || driver.includes('z-db')) return 'zdb'
   return 'mysql'
 }
 
@@ -74,7 +77,7 @@ function inferDialect(props: Record<string, string>): string {
  * 不给一个「选了必定登记失败」的假选项。
  */
 const TYPE_OPTIONS = [
-  { value: 'JDBC', label: 'JDBC（多数据库：MySQL / PostgreSQL / …）' },
+  { value: 'JDBC', label: 'JDBC（多数据库：MySQL / PostgreSQL / z-db / …）' },
   { value: 'MEMORY', label: 'MEMORY（连接工厂未落地）', disabled: true },
   { value: 'CSV', label: 'CSV（连接工厂未落地）', disabled: true },
   { value: 'HTTP', label: 'HTTP（连接工厂未落地）', disabled: true },

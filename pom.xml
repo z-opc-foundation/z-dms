@@ -90,6 +90,7 @@
         <mariadb.version>3.5.1</mariadb.version>
         <mssql.version>12.8.1.jre11</mssql.version>
         <sqlite.version>3.49.1.0</sqlite.version>
+        <z-db.version>1.0.0</z-db.version>
     </properties>
 
     <dependencyManagement>

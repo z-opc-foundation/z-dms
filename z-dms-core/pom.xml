@@ -59,6 +59,12 @@
             <version>${h2.version}</version>
             <scope>runtime</scope>
         </dependency>
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-db-jdbc</artifactId>
+            <version>${z-db.version}</version>
+            <scope>runtime</scope>
+        </dependency>
         <!-- 定义变更经 z-config 长连接推送 ⇒ 序列化用 Jackson。 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>

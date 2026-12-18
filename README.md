@@ -251,7 +251,7 @@ cd _frontend/z-dms-suit && npm install && npm run build
 |---|---|---|
 | `id` | 数据源稳定标识 | 必填；建后不可改；删除后不复用 |
 | `name` | 展示名 | 必填 |
-| `type` | `JDBC` / `MEMORY` / `CSV` / `HTTP` / `SQL` | **当前只有 JDBC 的连接工厂落地**，其余类型在界面上置灰；JDBC 内置 7 种数据库驱动，用 `properties.db-type`（mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite）选择方言，缺省按 `jdbc-url` 或驱动推断，再缺省 MySQL |
+| `type` | `JDBC` / `MEMORY` / `CSV` / `HTTP` / `SQL` | **当前只有 JDBC 的连接工厂落地**，其余类型在界面上置灰；JDBC 内置 8 种数据库驱动，用 `properties.db-type`（mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite / zdb）选择方言，缺省按 `jdbc-url` 或驱动推断，再缺省 MySQL |
 | `credentialRef` | 凭据引用（`<group>/<key>`，指向 z-mist 键名） | JDBC 必填；**界面上只有这一个下拉选择器，没有口令输入框** |
 | `properties` | 非敏感连接属性（host / port / database / 池参数…） | 出现敏感键 ⇒ **写入口直接拒绝**（`DataSourceDefValidator`，不静默丢弃，报错只列键名不带值） |
 
@@ -349,7 +349,7 @@ cd _frontend/z-dms-suit && npm install && npm run build
 ### 数据浏览（phpMyAdmin 的「结构 + 内容」两屏）
 
 - 选数据源 → 选库 →（表名搜索）→ 选表 → **数据**（分页、点击列头排序、按字段筛选、行新增/编辑/删除）与**结构**（字段 / 索引 / 跨库建表语句）两个页签；
-- **多数据库**：`DbDialect` 统一 7 种方言的 URL / 默认端口 / 驱动 / 校验语句 / 驱动配套检查；表名匹配兼容大小写敏感元数据（H2 / Oracle 大写、PostgreSQL 小写）；分页子句按方言生成（SQL Server / Oracle 用 `OFFSET..FETCH`）；过滤与行写入按字段类型绑定参数（兼容 PostgreSQL 等强类型库）；
+- **多数据库**：`DbDialect` 统一 8 种方言（含 z-db：`jdbc:zdb:`，内嵌文件 / 内存库）的 URL / 默认端口 / 驱动 / 校验语句 / 驱动配套检查；表名匹配兼容大小写敏感元数据（H2 / Oracle 大写、PostgreSQL 小写）；分页子句按方言生成（SQL Server / Oracle 用 `OFFSET..FETCH`）；过滤与行写入按字段类型绑定参数（兼容 PostgreSQL 等强类型库）；
 - **行编辑守卫**：写请求与 SQL 写共用「服务端写开关 + `DMS_SQL_WRITE`」闸；UPDATE / DELETE 必须命中完整主键、无主键表直接拒绝；字段名只认元数据白名单，值全部参数化；每次写都记使用流水；
 - **导出**：当前筛选 / 排序条件导出 CSV（带 UTF-8 BOM）、JSON、SQL INSERT 脚本，服务端限制导出上限（默认 5 万行 / 硬顶 20 万行）；
 - **防注入三件套**：表名先在元数据里解析成**真实拼写**才拼 SQL（`requireTable`，查不到就明确报错）；列名走**白名单**（元数据里查到的才允许进 WHERE / ORDER BY）；筛选值一律 `PreparedStatement` 参数化；

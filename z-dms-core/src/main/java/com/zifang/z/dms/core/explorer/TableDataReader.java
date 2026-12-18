@@ -274,7 +274,10 @@ public class TableDataReader {
     }
 
     String qualify(Connection conn, SchemaExplorer.ResolvedTable rt) throws SQLException {
-        if (rt.schema == null || rt.schema.trim().isEmpty()) {
+        String product = conn.getMetaData().getDatabaseProductName();
+        boolean singleSchemaProduct = product != null
+                && product.toLowerCase(Locale.ROOT).contains("z-db");
+        if (singleSchemaProduct || rt.schema == null || rt.schema.trim().isEmpty()) {
             return quoteIdentifier(conn, rt.table);
         }
         return quoteIdentifier(conn, rt.schema) + "." + quoteIdentifier(conn, rt.table);
