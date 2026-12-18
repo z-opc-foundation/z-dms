@@ -1,6 +1,7 @@
 package com.zifang.z.dms.core.pool;
 
-import java.util.Arrays;
+import com.zifang.util.core.lang.StringUtil;
+
 import java.util.Locale;
 import java.util.Map;
 
@@ -77,7 +78,7 @@ public enum DbDialect {
     /** 按显式属性 / URL / 驱动推断方言；都不给时按 MySQL（兼容既有登记）。 */
     public static DbDialect resolve(Map<String, String> props) {
         if (props != null) {
-            String declared = firstNonBlank(props.get("db-type"), props.get("dialect"), props.get("database-type"));
+            String declared = StringUtil.firstNonBlank(props.get("db-type"), props.get("dialect"), props.get("database-type"));
             if (declared != null) {
                 DbDialect d = byName(declared);
                 if (d != null) {
@@ -86,7 +87,7 @@ public enum DbDialect {
                 throw new IllegalStateException("不支持的数据库方言 db-type=" + declared
                         + "（支持：mysql / mariadb / postgresql / sqlserver / oracle / h2 / sqlite / zdb）");
             }
-            String url = firstNonBlank(props.get("jdbc-url"), props.get("url"));
+            String url = StringUtil.firstNonBlank(props.get("jdbc-url"), props.get("url"));
             if (url != null) {
                 DbDialect d = fromJdbcUrl(url);
                 if (d != null) {
@@ -224,14 +225,5 @@ public enum DbDialect {
     @Override
     public String toString() {
         return type;
-    }
-
-    private static String firstNonBlank(String... values) {
-        for (String v : Arrays.asList(values)) {
-            if (v != null && !v.trim().isEmpty()) {
-                return v.trim();
-            }
-        }
-        return null;
     }
 }
