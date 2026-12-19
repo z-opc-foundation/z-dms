@@ -1,5 +1,6 @@
 package com.zifang.z.dms.core.support;
 
+import com.zifang.util.core.lang.StringUtil;
 import com.zifang.z.dms.core.model.DataSourceDef;
 import com.zifang.z.dms.core.model.DataSourceType;
 
@@ -71,6 +72,6 @@ public final class DataSourceDefValidator {
     }
 
     private static boolean isBlank(String s) {
-        return s == null || s.trim().isEmpty();
+        return StringUtil.isBlank(s);
     }
 }
