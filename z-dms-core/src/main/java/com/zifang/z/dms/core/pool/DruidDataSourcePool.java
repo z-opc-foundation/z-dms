@@ -8,6 +8,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import com.zifang.util.core.lang.StringUtil;
 
 /**
  * Druid 连接池实现（<b>对齐 z-boot 约定</b>）。
@@ -175,11 +176,7 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     private static String trimToNull(String v) {
-        if (v == null) {
-            return null;
-        }
-        String t = v.trim();
-        return t.isEmpty() ? null : t;
+        return StringUtil.trimToNull(v);
     }
 
     @Override
