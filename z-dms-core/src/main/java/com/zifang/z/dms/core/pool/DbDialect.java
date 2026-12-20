@@ -200,7 +200,7 @@ public enum DbDialect {
             case SQLITE:
                 return jdbcPrefix + database;
             case ZDB: {
-                String db = database == null ? "" : database.trim();
+                String db = StringUtil.trimToEmpty(database);
                 if (db.startsWith(jdbcPrefix)) {
                     return db;
                 }
