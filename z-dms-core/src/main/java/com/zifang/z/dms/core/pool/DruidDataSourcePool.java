@@ -47,7 +47,7 @@ public class DruidDataSourcePool implements DataSourcePool {
         Map<String, String> props = def.getProperties();
         DbDialect dialect = DbDialect.resolve(props);
         String url = resolveUrl(props, dialect);
-        String driver = trimToNull(props.get("driver-class-name"));
+        String driver = StringUtil.trimToNull(props.get("driver-class-name"));
 
         // 护栏 2：驱动与 URL 的配套性要在建池之前判。
         String mismatch = driverUrlMismatch(driver, url);
@@ -99,9 +99,9 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     private static String resolveUrl(Map<String, String> props, DbDialect dialect) {
-        String url = trimToNull(props.get("jdbc-url"));
+        String url = StringUtil.trimToNull(props.get("jdbc-url"));
         if (url == null) {
-            url = trimToNull(props.get("url"));
+            url = StringUtil.trimToNull(props.get("url"));
         }
         if (url != null) {
             if (!url.startsWith("jdbc:")) {
@@ -110,8 +110,8 @@ public class DruidDataSourcePool implements DataSourcePool {
             }
             return url;
         }
-        String host = trimToNull(props.get("host"));
-        String database = trimToNull(props.get("database"));
+        String host = StringUtil.trimToNull(props.get("host"));
+        String database = StringUtil.trimToNull(props.get("database"));
         if (database == null || (!dialect.isEmbedded() && host == null)) {
             throw new IllegalStateException(
                     "z-dms 拒绝建池：数据源没有可用的连接串 —— properties 里既没有 jdbc-url，"
@@ -147,7 +147,7 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     private static int intProp(Map<String, String> props, String key, int def) {
-        String v = trimToNull(props.get(key));
+        String v = StringUtil.trimToNull(props.get(key));
         if (v == null) {
             return def;
         }
@@ -159,7 +159,7 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     private static long longProp(Map<String, String> props, String key, long def) {
-        String v = trimToNull(props.get(key));
+        String v = StringUtil.trimToNull(props.get(key));
         if (v == null) {
             return def;
         }
@@ -171,13 +171,10 @@ public class DruidDataSourcePool implements DataSourcePool {
     }
 
     private static boolean boolProp(Map<String, String> props, String key, boolean def) {
-        String v = trimToNull(props.get(key));
+        String v = StringUtil.trimToNull(props.get(key));
         return v == null ? def : Boolean.parseBoolean(v.trim());
     }
 
-    private static String trimToNull(String v) {
-        return StringUtil.trimToNull(v);
-    }
 
     @Override
     public DataSourceDef definition() {
