@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import com.zifang.util.core.lang.ExceptionUtil;
 
 /**
  * 表数据行编辑（Adminer / pgAdmin 的「编辑行」）：新增、按主键修改、按主键删除。
@@ -86,7 +87,7 @@ public class TableDataEditor {
                 return new RowMutationResult("INSERT", rt.schema, rt.table, affected);
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("新增行失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("新增行失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -133,7 +134,7 @@ public class TableDataEditor {
                 return new RowMutationResult("UPDATE", rt.schema, rt.table, affected);
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("修改行失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("修改行失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -161,7 +162,7 @@ public class TableDataEditor {
                 return new RowMutationResult("DELETE", rt.schema, rt.table, affected);
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("删除行失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("删除行失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 

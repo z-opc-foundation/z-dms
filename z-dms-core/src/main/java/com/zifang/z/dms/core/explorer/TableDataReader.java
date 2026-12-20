@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import com.zifang.util.core.lang.ExceptionUtil;
 
 /**
  * 表数据分页读取（phpMyAdmin 的「浏览」那一屏的后端）。
@@ -117,7 +118,7 @@ public class TableDataReader {
             out.setLatencyMs((System.nanoTime() - startNs) / 1_000_000L);
             return out;
         } catch (SQLException e) {
-            throw new IllegalStateException("读表数据失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("读表数据失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -253,7 +254,7 @@ public class TableDataReader {
             }
         } catch (SQLException e) {
             log.warn("z-dms count 总行数失败（schema={} table={}）: {}",
-                    rt.schema, rt.table, SchemaExplorer.rootMessage(e));
+                    rt.schema, rt.table, ExceptionUtil.rootMessage(e));
         }
         return -1;
     }

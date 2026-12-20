@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.zifang.util.core.lang.ExceptionUtil;
 
 /**
  * 库表结构浏览（phpMyAdmin / Adminer 的「结构」那一屏的后端）。
@@ -75,7 +76,7 @@ public class SchemaExplorer {
             }
             return out;
         } catch (SQLException e) {
-            throw new IllegalStateException("浏览库清单失败: " + rootMessage(e), e);
+            throw new IllegalStateException("浏览库清单失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -111,7 +112,7 @@ public class SchemaExplorer {
                 closeQuietly(rs);
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("浏览表清单失败: " + rootMessage(e), e);
+            throw new IllegalStateException("浏览表清单失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -129,7 +130,7 @@ public class SchemaExplorer {
             detail.setDdl(showDdl(conn, rt, detail));
             return detail;
         } catch (SQLException e) {
-            throw new IllegalStateException("读表结构失败: " + rootMessage(e), e);
+            throw new IllegalStateException("读表结构失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
@@ -345,7 +346,7 @@ public class SchemaExplorer {
         } catch (SQLException e) {
             // 有些库（视图 / 无权限）索引元数据拿不到：结构视图降级为「无索引」，不炸。
             log.debug("z-dms 读索引元数据失败（schema={} table={}）: {}", rt.schema, rt.table,
-                    rootMessage(e));
+                    ExceptionUtil.rootMessage(e));
         } finally {
             closeQuietly(rs);
         }
@@ -381,7 +382,7 @@ public class SchemaExplorer {
                 }
             } catch (SQLException e) {
                 log.debug("z-dms 取建表语句失败（schema={} table={}）: {}", rt.schema, rt.table,
-                        rootMessage(e));
+                        ExceptionUtil.rootMessage(e));
             }
             return null;
         }
@@ -398,7 +399,7 @@ public class SchemaExplorer {
                     }
                 }
             } catch (SQLException e) {
-                log.debug("z-dms 读 sqlite 建表语句失败（table={}）: {}", rt.table, rootMessage(e));
+                log.debug("z-dms 读 sqlite 建表语句失败（table={}）: {}", rt.table, ExceptionUtil.rootMessage(e));
             }
         }
         return buildGenericDdl(conn, rt, detail);
@@ -503,14 +504,6 @@ public class SchemaExplorer {
 
     private String quote(String identifier) {
         return "`" + identifier.replace("`", "``") + "`";
-    }
-
-    static String rootMessage(SQLException e) {
-        Throwable t = e;
-        while (t.getCause() != null && t.getCause() != t) {
-            t = t.getCause();
-        }
-        return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
     }
 
     static void closeQuietly(ResultSet rs) {

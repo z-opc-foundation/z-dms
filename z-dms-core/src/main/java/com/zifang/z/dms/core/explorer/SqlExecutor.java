@@ -11,6 +11,7 @@ import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import com.zifang.util.core.lang.ExceptionUtil;
 
 /**
  * SQL 控制台执行器。
@@ -110,7 +111,7 @@ public class SqlExecutor {
             throw new IllegalStateException("查询超时（上限 " + timeoutSeconds + "s），已由服务端取消。"
                     + "如需更大的超时请联系管理员调整 z.dms.console.timeout-seconds。", e);
         } catch (SQLException e) {
-            throw new IllegalStateException("执行失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("执行失败: " + ExceptionUtil.rootMessage(e), e);
         }
         out.setLatencyMs((System.nanoTime() - startNs) / 1_000_000L);
         log.info("z-dms SQL 控制台执行完成：source={} digest={} rows={} updateCount={} latency={}ms",

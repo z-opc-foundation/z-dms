@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import com.zifang.util.core.lang.ExceptionUtil;
 
 /**
  * 表数据导出：CSV / JSON / SQL INSERT 脚本。
@@ -104,7 +105,7 @@ public class TableDataExporter {
             }
             return toSql(conn, rt, colNames, rawRows);
         } catch (SQLException e) {
-            throw new IllegalStateException("导出表数据失败: " + SchemaExplorer.rootMessage(e), e);
+            throw new IllegalStateException("导出表数据失败: " + ExceptionUtil.rootMessage(e), e);
         }
     }
 
