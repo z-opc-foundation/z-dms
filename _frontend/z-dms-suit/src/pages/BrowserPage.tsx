@@ -506,7 +506,7 @@ export default function BrowserPage() {
                     title={pkColumns.length === 0 ? '该表无主键，暂不支持行编辑' : undefined}
                     onClick={openInsert}
                   >
-                    新增行
+                    新增
                   </Button>
                 )}
                 <Dropdown
