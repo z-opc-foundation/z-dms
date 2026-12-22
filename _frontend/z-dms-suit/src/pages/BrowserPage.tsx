@@ -484,7 +484,7 @@ export default function BrowserPage() {
               { title: '备注', dataIndex: 'remark', key: 'remark', ellipsis: true },
             ]}
             dataSource={filteredTables}
-            pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }}
+            pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true, showSizeChanger: true}}
             rowClassName={(r) => (r.name === table ? 'ant-table-row-selected' : '')}
             onRow={(r) => ({ onClick: () => setTable(r.name), style: { cursor: 'pointer' } })}
             locale={{ emptyText: '该库下没有表' }}

@@ -407,7 +407,7 @@ export default function SqlConsolePage() {
             rowKey="index"
             columns={IMPORT_COLUMNS}
             dataSource={importResult.results}
-            pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }}
+            pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true, showSizeChanger: true}}
             locale={{ emptyText: '没有语句结果' }}
           />
         </Card>
@@ -439,7 +439,7 @@ export default function SqlConsolePage() {
                 columns={resultColumns}
                 dataSource={result.rows}
                 rowKey={(_, i) => String(i)}
-                pagination={{ pageSize: 50, size: 'small', hideOnSinglePage: true }}
+                pagination={{ pageSize: 50, size: 'small', hideOnSinglePage: true, showSizeChanger: true}}
                 scroll={{ x: 'max-content', y: 380 }}
                 locale={{ emptyText: '查询成功，0 行' }}
               />
@@ -461,7 +461,7 @@ export default function SqlConsolePage() {
             rowKey="id"
             columns={historyColumns}
             dataSource={history}
-            pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }}
+            pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true, showSizeChanger: true}}
             expandable={{
               expandedRowRender: (r) => (
                 <div>
