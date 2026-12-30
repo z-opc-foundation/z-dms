@@ -1,0 +1,166 @@
+# ============================================================
+# z-dms-admin 独立部署清单（namespace z-dms，目标节点 zifang002）
+# ============================================================
+# 镜像不进 registry：节点上 docker build 后 docker save | ctr images import -
+#   docker tag z-dms-admin:<tag> docker.io/library/z-dms-admin:<tag>
+#   docker save docker.io/library/z-dms-admin:<tag> | \
+#     ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import -
+#   Deployment 用 imagePullPolicy: Never，image 为裸 tag（不带 registry 前缀）。
+#
+# 前置 secret（值不进仓，由集群现场创建）：
+#   · aliyun-db（keys: db-host / db-username / db-password）—— 元数据库指向 RDS oc 库
+#   · z-dms-demo-cred（key: demo-credential，JSON {"username","password"}）—— 供 credentialRef 目录使用
+#
+# 探针说明：/actuator/health 在零数据源时为 DOWN(503)（DmsHealthIndicator 口径：
+#   至少有一个池且全部 UP 才 UP），所以 startup/readiness/liveness 统一用
+#   /api/dms/auth/me（未登录也 200）。
+# 写通道默认保守：控制台写关、工单批准后允许写执行关闭。
+# 发布顺序硬闸门：先灌镜像进节点 containerd 并复核，再 apply 本清单。
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: z-dms-admin
+  namespace: z-dms
+  labels:
+    app.kubernetes.io/name: z-dms-admin
+    app.kubernetes.io/part-of: z-dms
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: z-dms-admin
+  ports:
+    - name: http
+      port: 18098
+      targetPort: 18098
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: z-dms-admin-np
+  namespace: z-dms
+  labels:
+    app.kubernetes.io/name: z-dms-admin
+    app.kubernetes.io/part-of: z-dms
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: z-dms-admin
+  ports:
+    - name: http
+      port: 18098
+      targetPort: 18098
+      nodePort: 31889
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: z-dms-admin
+  namespace: z-dms
+  labels:
+    app.kubernetes.io/name: z-dms-admin
+    app.kubernetes.io/part-of: z-dms
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: z-dms-admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: z-dms-admin
+        app.kubernetes.io/part-of: z-dms
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: zifang002
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: z-dms-admin
+          image: z-dms-admin:20261230-5af5755836
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 18098
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LANG
+              value: C.UTF-8
+            - name: LC_ALL
+              value: C.UTF-8
+            - name: JAVA_OPTS
+              value: -Xms512m -Xmx1024m -XX:+UseG1GC -Duser.timezone=Asia/Shanghai
+            - name: ZDMS_ADMIN_PORT
+              value: "18098"
+            - name: ZEXT_CONSOLE_URL
+              value: "http://z-opc-main.z-opc.svc.cluster.local:8888"
+            - name: ZDMS_META_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: aliyun-db
+                  key: db-host
+            - name: ZDMS_META_DB_PORT
+              value: "3306"
+            - name: ZDMS_META_DB_NAME
+              value: "oc"
+            - name: ZDMS_META_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: aliyun-db
+                  key: db-username
+            - name: ZDMS_META_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: aliyun-db
+                  key: db-password
+            - name: ZDMS_CREDENTIAL_REF
+              value: "dms-demo/mysql-main"
+            - name: ZDMS_DEMO_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: z-dms-demo-cred
+                  key: demo-credential
+            - name: ZDMS_AUTH_ENABLED
+              value: "true"
+            - name: ZDMS_CTC_BASE_URL
+              value: "http://z-ctc-admin.z-ctc.svc.cluster.local:8888"
+            - name: SSO_LOGIN_URL
+              value: "https://opc.zopc.top/login"
+            - name: ZDMS_CONSOLE_WRITE_ENABLED
+              value: "false"
+            - name: ZDMS_WORKORDER_ALLOW_WRITE_EXECUTION
+              value: "false"
+            - name: ZDMS_SLOW_SQL_ENABLED
+              value: "true"
+            - name: ZDMS_SLOW_SQL_THRESHOLD_MS
+              value: "1000"
+          startupProbe:
+            httpGet:
+              path: /api/dms/auth/me
+              port: 18098
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/dms/auth/me
+              port: 18098
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/dms/auth/me
+              port: 18098
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
