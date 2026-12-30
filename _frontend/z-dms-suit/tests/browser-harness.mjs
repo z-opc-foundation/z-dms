@@ -135,7 +135,7 @@ export async function browserHarness(variant) {
         state.ssoVisited = url.href
         await fulfill(p.requestId, { html: '<!doctype html><link rel="icon" href="data:,"><title>Intercepted SSO</title><body>Fixture SSO destination</body>' })
       } else if (url.origin === origin && p.request.method === 'GET' && (
-        (p.resourceType === 'Document' && (url.pathname === '/' || /^\/z-dms\/(identity|home|sources|browser|console|changes|audit|docs)$/.test(url.pathname))) ||
+        (p.resourceType === 'Document' && (url.pathname === '/' || /^\/z-dms\/(identity|home|sources|browser|console|workorders|slow-sql|masked|changes|audit|docs)$/.test(url.pathname))) ||
         (['Script', 'Stylesheet', 'Image', 'Font', 'Other'].includes(p.resourceType) && /^\/(?:@vite\/|@react-refresh|@fs\/|@id\/|src\/|node_modules\/|icon\.png$|favicon\.ico$)/.test(url.pathname))
       )) {
         await call('Fetch.continueRequest', { requestId: p.requestId })

@@ -4,6 +4,14 @@ import type {
   AuditEntry,
   ChangeRecord,
   ConsoleCapabilities,
+  MaskedQueryCapabilities,
+  MaskedQueryResult,
+  SlowSqlCapabilities,
+  SlowSqlRecord,
+  SlowSqlStats,
+  WorkOrderCapabilities,
+  WorkOrderRecord,
+  WorkOrderTrace,
   ExplorerCapabilities,
   ExplorerSource,
   MeInfo,
@@ -250,4 +258,106 @@ export function listSqlHistory(datasourceId?: string, limit = 50): Promise<SqlHi
   const q = new URLSearchParams({ limit: String(limit) })
   if (datasourceId) q.set('datasourceId', datasourceId)
   return call<SqlHistoryRecord[]>(() => http.get(`/dms/console/history?${q.toString()}`))
+}
+
+/* ────────────────────────── SQL 审批工单 ────────────────────────── */
+
+/** 工单页能力位（是否可提交 / 可审批）。 */
+export function workOrderCapabilities(): Promise<WorkOrderCapabilities> {
+  return call<WorkOrderCapabilities>(() => http.get('/dms/workorders/capabilities'))
+}
+
+/** 工单列表（可按状态 / 数据源过滤）。 */
+export function listWorkOrders(
+  status?: string,
+  datasourceId?: string,
+  limit = 50,
+): Promise<WorkOrderRecord[]> {
+  const q = new URLSearchParams({ limit: String(limit) })
+  if (status) q.set('status', status)
+  if (datasourceId) q.set('datasourceId', datasourceId)
+  return call<WorkOrderRecord[]>(() => http.get(`/dms/workorders?${q.toString()}`))
+}
+
+/** 提交 SQL 审批工单（启动 z-wf 审批流）。 */
+export function submitWorkOrder(payload: {
+  title?: string
+  sourceId: string
+  sql: string
+}): Promise<WorkOrderRecord> {
+  return call<WorkOrderRecord>(() => http.post('/dms/workorders', payload))
+}
+
+/** 审批工单：批准后服务端按配置自动执行 SQL；驳回则结束流程。 */
+export function approveWorkOrder(
+  id: number,
+  approved: boolean,
+  comment?: string,
+): Promise<WorkOrderRecord> {
+  return call<WorkOrderRecord>(() =>
+    http.post(`/dms/workorders/${encodeURIComponent(String(id))}/approve`, { approved, comment }),
+  )
+}
+
+/** 取消待审批工单（终止流程实例）。 */
+export function cancelWorkOrder(id: number, reason?: string): Promise<WorkOrderRecord> {
+  return call<WorkOrderRecord>(() =>
+    http.post(`/dms/workorders/${encodeURIComponent(String(id))}/cancel`, { reason }),
+  )
+}
+
+/** 工单审批轨迹（活动 + 评论）。 */
+export function workOrderTrace(id: number): Promise<WorkOrderTrace> {
+  return call<WorkOrderTrace>(() =>
+    http.get(`/dms/workorders/${encodeURIComponent(String(id))}/trace`),
+  )
+}
+
+/* ────────────────────────── 慢 SQL 审计 ────────────────────────── */
+
+/** 慢 SQL 页能力位（阈值 + 是否可配）。 */
+export function slowSqlCapabilities(): Promise<SlowSqlCapabilities> {
+  return call<SlowSqlCapabilities>(() => http.get('/dms/slow-sql/capabilities'))
+}
+
+/** 慢 SQL 记录列表（按时间倒序）。 */
+export function listSlowSql(datasourceId?: string, limit = 50): Promise<SlowSqlRecord[]> {
+  const q = new URLSearchParams({ limit: String(limit) })
+  if (datasourceId) q.set('datasourceId', datasourceId)
+  return call<SlowSqlRecord[]>(() => http.get(`/dms/slow-sql/records?${q.toString()}`))
+}
+
+/** 慢 SQL 统计（总条数 / 均值 / 峰值 / 按数据源）。 */
+export function slowSqlStats(): Promise<SlowSqlStats> {
+  return call<SlowSqlStats>(() => http.get('/dms/slow-sql/stats'))
+}
+
+/** 调整慢 SQL 判定阈值（毫秒；运行期生效）。 */
+export function updateSlowSqlThreshold(thresholdMs: number): Promise<{ thresholdMs: number }> {
+  return call<{ thresholdMs: number }>(() =>
+    http.put('/dms/slow-sql/config', { thresholdMs }),
+  )
+}
+
+/* ────────────────────────── 数据脱敏查询台 ────────────────────────── */
+
+/** 脱敏查询台能力位。 */
+export function maskedQueryCapabilities(): Promise<MaskedQueryCapabilities> {
+  return call<MaskedQueryCapabilities>(() => http.get('/dms/masked/capabilities'))
+}
+
+/** 脱敏查询台可用数据源（最小视图：id/name/type）。 */
+export function maskedQuerySources(): Promise<ExplorerSource[]> {
+  return call<ExplorerSource[]>(() => http.get('/dms/masked/sources'))
+}
+
+/** 执行只读 SQL，返回逐格脱敏后的结果（敏感原文不返回）。 */
+export function runMaskedQuery(
+  sourceId: string,
+  sql: string,
+  maxRows?: number,
+): Promise<MaskedQueryResult> {
+  return call<MaskedQueryResult>(() =>
+    http.post('/dms/masked/query', { sourceId, sql, maxRows }),
+  )
 }

@@ -63,3 +63,45 @@ SELECT 'DMS_AUDIT_VIEW', '审计查看', 1, 'z-dms', 70, NULL,
        '查看变更历史、审计流水与 SQL 执行历史', 1
 WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
                   WHERE resource_code = 'DMS_AUDIT_VIEW' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_WORKORDER_VIEW', '工单查看', 1, 'z-dms', 80, NULL,
+       '查看 SQL 审批工单与审批轨迹', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_WORKORDER_VIEW' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_WORKORDER_SUBMIT', '工单提交', 1, 'z-dms', 90, NULL,
+       '提交 SQL 审批工单', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_WORKORDER_SUBMIT' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_WORKORDER_APPROVE', '工单审批', 1, 'z-dms', 100, NULL,
+       '审批 SQL 工单并在批准后执行', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_WORKORDER_APPROVE' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_SLOW_SQL_VIEW', '慢 SQL 审计查看', 1, 'z-dms', 110, NULL,
+       '查看慢 SQL 记录与统计', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_SLOW_SQL_VIEW' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_SLOW_SQL_CONFIG', '慢 SQL 阈值配置', 1, 'z-dms', 120, NULL,
+       '调整慢 SQL 判定阈值', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_SLOW_SQL_CONFIG' AND app_code = 'z-dms');
+
+INSERT INTO z_ctc_spc_resource
+    (resource_code, resource_name, resource_type, app_code, sort_order, tenant_code, description, status)
+SELECT 'DMS_MASKED_QUERY', '脱敏查询', 1, 'z-dms', 130, NULL,
+       '在脱敏查询台执行只读查询并查看脱敏结果', 1
+WHERE NOT EXISTS (SELECT 1 FROM z_ctc_spc_resource
+                  WHERE resource_code = 'DMS_MASKED_QUERY' AND app_code = 'z-dms');

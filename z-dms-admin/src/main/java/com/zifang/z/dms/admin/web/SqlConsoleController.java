@@ -6,6 +6,7 @@ import com.zifang.z.dms.admin.auth.DmsPermissionDeniedException;
 import com.zifang.z.dms.admin.auth.DmsPermissionPoint;
 import com.zifang.z.dms.admin.auth.DmsPermissionService;
 import com.zifang.z.dms.admin.console.DmsConsoleProperties;
+import com.zifang.z.dms.admin.slowsql.SlowSqlService;
 import com.zifang.z.dms.admin.store.JdbcSqlHistoryStore;
 import com.zifang.z.dms.admin.store.JdbcSqlHistoryStore.SqlHistoryRecord;
 import com.zifang.z.dms.admin.web.dto.ApiResult;
@@ -54,6 +55,7 @@ public class SqlConsoleController {
     private final DmsPermissionService permissionService;
     private final JdbcSqlHistoryStore historyStore;
     private final AuditTrailService auditTrailService;
+    private final SlowSqlService slowSqlService;
 
     public SqlConsoleController(DataSourceService dataSourceService,
                                 SqlExecutor sqlExecutor,
@@ -61,7 +63,8 @@ public class SqlConsoleController {
                                 DmsConsoleProperties consoleProps,
                                 DmsPermissionService permissionService,
                                 JdbcSqlHistoryStore historyStore,
-                                AuditTrailService auditTrailService) {
+                                AuditTrailService auditTrailService,
+                                SlowSqlService slowSqlService) {
         this.dataSourceService = dataSourceService;
         this.sqlExecutor = sqlExecutor;
         this.guard = guard;
@@ -69,6 +72,7 @@ public class SqlConsoleController {
         this.permissionService = permissionService;
         this.historyStore = historyStore;
         this.auditTrailService = auditTrailService;
+        this.slowSqlService = slowSqlService;
     }
 
     /** 控制台能力位（前端决定编辑器上方提示与按钮显隐）。 */
@@ -114,11 +118,18 @@ public class SqlConsoleController {
             record(body, kind.name(), operator, true, result, null);
             auditTrailService.recordUsage(body.getSourceId(), "SQL_EXECUTE", operator, true,
                     kind.name() + " " + result.getDigest(), result.getLatencyMs());
+            long rowCount = result.isHasResultSet() ? result.getRows().size()
+                    : Math.max(0, result.getUpdateCount());
+            slowSqlService.recordIfSlow(body.getSourceId(), operator, "CONSOLE", body.getSql(),
+                    result.getDigest(), result.getLatencyMs(), rowCount, true);
         } catch (RuntimeException e) {
+            long latency = System.currentTimeMillis() - start;
             record(body, kind.name(), operator, false, null,
                     e.getClass().getSimpleName() + ": " + e.getMessage());
             auditTrailService.recordUsage(body.getSourceId(), "SQL_EXECUTE", operator, false,
-                    kind.name() + " " + trim(e.getMessage()), System.currentTimeMillis() - start);
+                    kind.name() + " " + trim(e.getMessage()), latency);
+            slowSqlService.recordIfSlow(body.getSourceId(), operator, "CONSOLE", body.getSql(),
+                    SqlStatementGuard.digest(body.getSql(), 300), latency, 0, false);
             throw e;
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -194,6 +205,10 @@ public class SqlConsoleController {
                 recordStatement(body.getSourceId(), stmt, kindName, operator, true, result, null);
                 auditTrailService.recordUsage(body.getSourceId(), "SQL_IMPORT", operator, true,
                         "第 " + index + " 条 " + kindName + " " + result.getDigest(), result.getLatencyMs());
+                slowSqlService.recordIfSlow(body.getSourceId(), operator, "CONSOLE", stmt,
+                        result.getDigest(), result.getLatencyMs(),
+                        result.isHasResultSet() ? result.getRows().size()
+                                : Math.max(0, result.getUpdateCount()), true);
                 succeeded++;
                 if (!result.isHasResultSet()) {
                     totalUpdated += Math.max(0, result.getUpdateCount());
@@ -209,11 +224,15 @@ public class SqlConsoleController {
                 item.put("latencyMs", result.getLatencyMs());
                 results.add(item);
             } catch (RuntimeException e) {
+                long stmtStart = System.currentTimeMillis();
                 recordStatement(body.getSourceId(), stmt, kindName, operator, false, null,
                         e.getClass().getSimpleName() + ": " + e.getMessage());
                 auditTrailService.recordUsage(body.getSourceId(), "SQL_IMPORT", operator, false,
                         "第 " + index + " 条执行失败: " + trim(e.getMessage()),
                         System.currentTimeMillis() - totalStart);
+                slowSqlService.recordIfSlow(body.getSourceId(), operator, "CONSOLE", stmt,
+                        SqlStatementGuard.digest(stmt, 300),
+                        System.currentTimeMillis() - stmtStart, 0, false);
                 throw new IllegalStateException("第 " + index + " 条语句执行失败（前 " + succeeded
                         + " 条已成功）: " + e.getMessage(), e);
             }

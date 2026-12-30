@@ -64,6 +64,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>io.github.yuku123</groupId>
             <artifactId>z-meta-api</artifactId>
             <version>${z-meta.version}</version>
@@ -100,6 +106,41 @@
             <groupId>io.github.yuku123</groupId>
             <artifactId>z-ctc-client</artifactId>
             <version>1.0.8</version>
+        </dependency>
+        <!--
+            SQL 审批工单复用 z-wf 2.x 流程引擎（只引 core，不引 starter/web）：
+            starter 会带 WfWebAutoConfiguration 暴露 /api/wf/**，那套 REST 不在 z-dms 的
+            DMS-GATE 权限闸内 ⇒ 只引 core 自动装配（引擎 + JDBC 持久化 + 服务），
+            审批入口收口在本仓 /api/dms/workorders/**。
+        -->
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-wf-core</artifactId>
+        </dependency>
+        <!--
+            脱敏查询台复用安全线识别 / 脱敏核心库。
+            两者 pom 把 mybatis-plus-extension 声明成 compile（其实 core 不引用），
+            排除以免把 spring 5.3 / mybatis 3.5 拖进 Spring Boot 3.5 的 classpath。
+        -->
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-security-sense-core</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.baomidou</groupId>
+                    <artifactId>mybatis-plus-extension</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-security-mask-core</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.baomidou</groupId>
+                    <artifactId>mybatis-plus-extension</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 </dependencies>
 

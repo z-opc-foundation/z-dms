@@ -263,3 +263,136 @@ export interface SqlHistoryRecord {
   errorMessage?: string | null
   executedAt: number
 }
+
+/* ────────────────────────── SQL 审批工单 ────────────────────────── */
+
+/** SQL 审批工单（提交 → z-wf 审批流 → 批准后执行）。 */
+export interface WorkOrderRecord {
+  id: number
+  title?: string | null
+  datasourceId: string
+  sqlText: string
+  sqlDigest?: string | null
+  statementKind: 'READ' | 'WRITE'
+  /** PENDING_APPROVAL / APPROVED / REJECTED / EXECUTED / EXECUTE_FAILED / CANCELLED */
+  status: string
+  applicant?: string | null
+  approver?: string | null
+  approveComment?: string | null
+  processInstanceId?: string | null
+  resultMessage?: string | null
+  updateCount?: number | null
+  rowCount?: number | null
+  createdAt: number
+  updatedAt: number
+  executedAt?: number | null
+}
+
+/** 工单页能力位。 */
+export interface WorkOrderCapabilities {
+  canSubmit: boolean
+  canApprove: boolean
+  executeOnApprove: boolean
+}
+
+/** 审批轨迹的一个活动节点。 */
+export interface WorkOrderActivity {
+  activityId: string
+  activityName?: string | null
+  activityType?: string | null
+  assignee?: string | null
+  startTime?: number | null
+  endTime?: number | null
+  durationMillis?: number | null
+  outcome?: string | null
+  detail?: string | null
+}
+
+/** 审批意见一条。 */
+export interface WorkOrderComment {
+  id: number | string
+  taskId?: string | null
+  userId?: string | null
+  type?: string | null
+  content?: string | null
+  time?: number | null
+}
+
+/** 工单审批轨迹（活动 + 评论）。 */
+export interface WorkOrderTrace {
+  workorderId: number
+  processInstanceId?: string | null
+  activities: WorkOrderActivity[]
+  comments: WorkOrderComment[]
+}
+
+/* ────────────────────────── 慢 SQL 审计 ────────────────────────── */
+
+/** 慢 SQL 审计记录一条。 */
+export interface SlowSqlRecord {
+  id: number
+  datasourceId: string
+  operator?: string | null
+  /** 入口：CONSOLE / WORKORDER / MASKED */
+  source: string
+  sqlDigest?: string | null
+  sqlText: string
+  latencyMs: number
+  rowCount: number
+  thresholdMs: number
+  success: boolean
+  occurredAt: number
+}
+
+/** 按数据源聚合的慢 SQL 统计。 */
+export interface SlowSqlStat {
+  datasourceId: string
+  count: number
+  avgLatencyMs: number
+  maxLatencyMs: number
+}
+
+/** 慢 SQL 统计总览。 */
+export interface SlowSqlStats {
+  total: number
+  avgLatencyMs: number
+  maxLatencyMs: number
+  thresholdMs: number
+  byDatasource: SlowSqlStat[]
+}
+
+/** 慢 SQL 页能力位（阈值是否可配）。 */
+export interface SlowSqlCapabilities {
+  enabled: boolean
+  thresholdMs: number
+  canConfigure: boolean
+}
+
+/* ────────────────────────── 数据脱敏查询台 ────────────────────────── */
+
+/** 脱敏查询台能力位。 */
+export interface MaskedQueryCapabilities {
+  maxRows: number
+  maxSqlLength: number
+  timeoutSeconds: number
+  readOnly: boolean
+  fallbackPolicy?: string | null
+}
+
+/** 脱敏查询回执（rows 已逐格脱敏；maskedFlags 标出被脱敏的格子）。 */
+export interface MaskedQueryResult {
+  sourceId: string
+  digest: string
+  statementKind: string
+  columns: string[]
+  rows: string[][]
+  maskedFlags: boolean[][]
+  truncated: boolean
+  latencyMs: number
+  rowCount: number
+  hitCount: number
+  maskedCellCount: number
+  masked: boolean
+  categoryCounts: Record<string, number>
+  maxLevel?: string | null
+}

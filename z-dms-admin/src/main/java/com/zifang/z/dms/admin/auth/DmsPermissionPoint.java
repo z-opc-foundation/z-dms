@@ -18,7 +18,13 @@ public enum DmsPermissionPoint {
     DMS_DATA_VIEW(40, "表数据查看", "分页浏览表数据"),
     DMS_SQL_EXECUTE(50, "SQL 执行（查询）", "在 SQL 控制台执行查询类语句"),
     DMS_SQL_WRITE(60, "SQL 执行（写）", "执行写语句（还需服务端开启写开关）"),
-    DMS_AUDIT_VIEW(70, "审计查看", "查看变更历史、审计流水与查询历史");
+    DMS_AUDIT_VIEW(70, "审计查看", "查看变更历史、审计流水与查询历史"),
+    DMS_WORKORDER_VIEW(80, "工单查看", "查看 SQL 审批工单与审批轨迹"),
+    DMS_WORKORDER_SUBMIT(90, "工单提交", "提交 SQL 审批工单"),
+    DMS_WORKORDER_APPROVE(100, "工单审批", "审批 SQL 工单并在批准后执行"),
+    DMS_SLOW_SQL_VIEW(110, "慢 SQL 审计查看", "查看慢 SQL 记录与统计"),
+    DMS_SLOW_SQL_CONFIG(120, "慢 SQL 阈值配置", "调整慢 SQL 判定阈值"),
+    DMS_MASKED_QUERY(130, "脱敏查询", "在脱敏查询台执行只读查询并查看脱敏结果");
 
     private final int sortOrder;
     private final String label;

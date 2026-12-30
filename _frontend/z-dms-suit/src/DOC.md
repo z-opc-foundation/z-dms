@@ -20,6 +20,10 @@ z-dms（组织级数据源管控）的**独立运行壳**（lead 005 §9.1 suit�
 | 页面 | 路由 | 源文件 | 能力 |
 |------|------|--------|------|
 | 数据源 | `/z-dms/sources` | `src/pages/SourcesPage.tsx` | 登记台账（列表 + 健康态 + 延迟 + 探活结论），支持登记 / 编辑 / 测连接 / 摘除 |
+| SQL 控制台 | `/z-dms/console` | `src/pages/SqlConsolePage.tsx` | 真执行 SQL（查询 / 写两道闸），执行历史留痕 |
+| 审批工单 | `/z-dms/workorders` | `src/pages/WorkOrdersPage.tsx` | SQL 审批工单：提交 → 批准 / 驳回（复用 z-wf 审批流）→ 批准后自动执行，带审批轨迹 |
+| 慢 SQL 审计 | `/z-dms/slow-sql` | `src/pages/SlowSqlPage.tsx` | 慢 SQL 记录与统计，阈值可调（控制台 / 工单 / 脱敏查询共用判定） |
+| 脱敏查询 | `/z-dms/masked` | `src/pages/MaskedQueryPage.tsx` | 只读查询，结果逐格敏感识别并脱敏展示（不返回原文） |
 | 变更历史 | `/z-dms/changes` | `src/pages/ChangeHistoryPage.tsx` | 每一次修改的前后值逐字段对照（展开行看 diff） |
 | 审计流水 | `/z-dms/audit` | `src/pages/AuditPage.tsx` | 变更 + 使用合流，回答「谁在什么时候动了/用了哪个数据源」 |
 | 身份选择 | `/z-dms/identity` | `src/IdentityPage.tsx` | 代替口令登录页（**没有口令输入框**），写入 `localStorage.dmsOperator` |
@@ -63,6 +67,23 @@ import {listSources, testConnection, listChanges, listAudit} from './src/api'
 | POST | `/api/dms/sources/{id}/acquire` | 取连接（真取一次连接跑一条 SELECT）—— **已实现但页面未调用** |
 | GET | `/api/dms/changes?datasourceId=…` | 变更历史（带前后值快照），`datasourceId` 可选 |
 | GET | `/api/dms/audit?datasourceId=…` | 审计流水（变更 + 使用），`datasourceId` 可选 |
+| GET | `/api/dms/console/capabilities` | SQL 控制台能力位（写开关 / 权限 / 行数上限 / 超时） |
+| GET | `/api/dms/console/history?datasourceId=…` | 执行历史（谁、何时、SQL 摘要、成败、耗时） |
+| POST | `/api/dms/console/execute` | 执行单条 SQL（**页面未直接用于浏览**；按钮按能力位控制） |
+| GET | `/api/dms/workorders/capabilities` | 工单能力位（`canSubmit` / `canApprove` / `executeOnApprove`） |
+| GET | `/api/dms/workorders?status=…&datasourceId=…&limit=…` | 工单列表 |
+| POST | `/api/dms/workorders` | 提交 SQL 审批工单（校验数据源登记 + SQL 摘要） |
+| GET | `/api/dms/workorders/{id}` | 单个工单详情 |
+| GET | `/api/dms/workorders/{id}/trace` | 审批轨迹 + 评论（z-wf 活动 / 评论） |
+| POST | `/api/dms/workorders/{id}/approve` | 批准 / 驳回（`{approved, comment}`；批准后按服务端开关自动执行） |
+| POST | `/api/dms/workorders/{id}/cancel` | 取消待审批工单（`{reason}`） |
+| GET | `/api/dms/slow-sql/capabilities` | 慢 SQL 能力位（`enabled` / `thresholdMs` / `canConfigure`） |
+| GET | `/api/dms/slow-sql/records?datasourceId=…&limit=…` | 慢 SQL 记录 |
+| GET | `/api/dms/slow-sql/stats` | 慢 SQL 统计（总数 / 平均 / 最大 / 按数据源） |
+| PUT | `/api/dms/slow-sql/config` | 调整慢 SQL 阈值（`{thresholdMs}`，1..3600000） |
+| GET | `/api/dms/masked/capabilities` | 脱敏查询能力位（行数上限 / 超时 / `fallbackPolicy`） |
+| GET | `/api/dms/masked/sources` | 脱敏查询可选数据源（最小视图） |
+| POST | `/api/dms/masked/query` | 执行只读查询并逐格脱敏（`{sourceId, sql, maxRows}`） |
 
 请求拦截器会带上 `X-Operator` 头（值取自 `localStorage.dmsOperator`）—— 审计面要能回答「谁」。
 后端响应形如 `{code, data, message}`，基座按 `code` 解包，`code≠200` 直接 reject。
@@ -106,6 +127,34 @@ import {listSources, testConnection, listChanges, listAudit} from './src/api'
 
 本文件。内容以 `?raw` 在编译期内联，零额外请求；左侧 240px TOC 随滚动联动。
 
+### 4.7 SQL 审批工单
+
+复用 z-wf 审批流（`dmsSqlApproval` 流程）的 SQL 变更工单：
+
+- **提交**：选择数据源、填标题与 SQL（单条语句）→ 生成 `PENDING_APPROVAL` 工单并启动审批流程。
+- **批准 / 驳回**：待审批工单可填写审批意见后批准或驳回；批准后服务端按 `z.dms.workorder.allow-write-execution`
+  与 `execute-on-approve` 自动执行 SQL（写语句需要开启写执行，失败或关闭时工单落 `EXECUTE_FAILED`）。
+- **取消**：待审批工单可由提交人取消（终止审批流程）。
+- **审批轨迹**：抽屉展示工单活动时间线（审批节点、结论、耗时）与评论。
+- 权限点：`DMS_WORKORDER_VIEW`（查看）/ `DMS_WORKORDER_SUBMIT`（提交、取消）/ `DMS_WORKORDER_APPROVE`（审批）。
+- 每次提交 / 审批 / 取消 / 执行都写审计流水（`WORKORDER_*` 动作）。
+
+### 4.8 慢 SQL 审计
+
+- 判定：`SQL 控制台 / 导入 / 工单执行 / 脱敏查询` 任一入口的耗时 `>= thresholdMs` 即记一条慢 SQL（失败也记）。
+- **阈值配置**：页面顶部允许有 `DMS_SLOW_SQL_CONFIG` 的用户调整阈值（1–3600000 ms，运行期立即生效）；
+  无权限时输入框禁改，只展示当前阈值。
+- **统计卡**：总数 / 平均耗时 / 最大耗时；按数据源聚合统计与慢 SQL 记录两张表，按数据源过滤。
+- 权限点：`DMS_SLOW_SQL_VIEW`（查看记录与统计）/ `DMS_SLOW_SQL_CONFIG`（调整阈值）。
+
+### 4.9 脱敏查询
+
+- 仅允许**只读**语句（`SqlStatementGuard` 只读白名单，拒绝写 / 多语句 / 超长 SQL）。
+- 先由 `z-security-sense-core` 逐格识别敏感信息（手机号、身份证、银行卡、邮箱、姓名、地址等），
+  再由 `z-security-mask-core` 按策略脱敏；识别到敏感但策略结果与原文一致时整格打星兜底。
+- 页面展示命中类别统计与脱敏后的表格（脱敏单元格带「脱敏」标记），**后端不返回原始敏感值**。
+- 权限点：`DMS_MASKED_QUERY`；查询同样写审计流水与慢 SQL 审计。
+
 ## 五、配置
 
 | 配置项 | 默认值 | 说明 |
@@ -119,6 +168,23 @@ import {listSources, testConnection, listChanges, listAudit} from './src/api'
 | 操作人存储键 | `dmsOperator` | `localStorage`，`ProtectedShell` 据此判断是否放行 |
 | 用户信息存储键 | `dmsUser` | `localStorage`，JSON 串 |
 | `AppLayout` 的 `loginPath` | `/z-dms/identity` | 无身份时跳转的身份选择页 |
+| 基座 `@yuku123/z-frontend-common` | `^1.10.0` | 现代侧栏 `SidebarShell` 与 `tokenKey` / `userInfoKey` 依赖 1.8.0+；1.2.0 只有旧版 antd Layout |
+
+服务端相关配置（`z-dms-admin` 的 `application.yml`，前端只读对应能力位）：
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `z.dms.slow-sql.enabled` | `true` | 是否记录慢 SQL |
+| `z.dms.slow-sql.threshold-ms` | `1000` | 初始阈值（运行期可经接口调整） |
+| `z.dms.slow-sql.retention` | `500` | 保留条数上限（超出裁剪最旧） |
+| `z.dms.masked.max-rows` | `200` | 脱敏查询单次最大返回行数 |
+| `z.dms.masked.max-sql-length` | `10000` | 脱敏查询 SQL 长度上限 |
+| `z.dms.masked.timeout-seconds` | `30` | 脱敏查询超时 |
+| `z.dms.workorder.enabled` | `true` | 是否启用工单模块 |
+| `z.dms.workorder.process-key` | `dmsSqlApproval` | z-wf 流程 key（首次启动自动部署 BPMN） |
+| `z.dms.workorder.execute-on-approve` | `true` | 批准后是否自动执行 |
+| `z.dms.workorder.allow-write-execution` | `true` | 工单执行是否允许写语句 |
+| `z.wf.persistence` / `z.wf.deploy-on-startup` | `jdbc` / `false` | 复用元数据库持久化流程实例，BPMN 由工单服务幂等部署 |
 
 ## 六、已知限制
 
@@ -135,10 +201,17 @@ import {listSources, testConnection, listChanges, listAudit} from './src/api'
 - `credentialRef` 下拉的数据来自 `/api/dms/credential-refs`；该接口失败时下拉为空（其它已登记的引用会被并进选项）。
 - **界面全链路无口令输入框**（凭据纪律）：口令由 z-mist 按引用取出，只在服务端内存里使用。
 - vite `build.rollupOptions` **故意留空**：手工分 chunk 会造出循环 chunk，浏览器端直接白屏。
+- **工单为单级审批**：当前 BPMN 只有一个审批节点（批准 / 驳回），不支持会签 / 多级审批配置；审批人是拥有
+  `DMS_WORKORDER_APPROVE` 的任意用户，不做申请人 / 审批人互斥校验。
+- **慢 SQL 记录不保存执行结果原文**：只存 SQL 文本 / 摘要与耗时、行数、成败，脱敏查询的慢 SQL 记录也是脱敏前 SQL 文本。
+- **慢 SQL 阈值是进程内状态**：调整后立即生效但不持久化到数据库，重启后回到配置默认值。
+- **脱敏查询只脱敏展示、不改变源库**：敏感识别基于规则（正则在返回值上判定），非结构化或规则未覆盖的敏感字段不会被识别。
+- 工单 / 慢 SQL / 脱敏查询页的列表都是一次性拉取（`limit` 默认 50 / 200 上限），无分页接口。
 
 ## 七、变更记录
 
 | 版本 | 变更 |
 |---|---|
+| 1.0.0（未发布） | 新增审批工单 / 慢 SQL 审计 / 脱敏查询三页与对应 API、权限点、能力位；基座 `@yuku123/z-frontend-common` 升 `^1.10.0` |
 | 1.0.0（未发布） | 新增组件文档页 `ComponentDocPage`（lead 008 §7）：`src/DOC.md` + 基座 `ComponentDoc` 薄包装 + 菜单末项 |
 | 1.0.0 | 首版：数据源登记台账 / 变更历史 / 审计流水 / 身份选择页面集 + manifest + `X-Operator` 拦截器 |

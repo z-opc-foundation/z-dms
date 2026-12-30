@@ -69,6 +69,31 @@ z:
       max-sql-length: 10000
       max-page-size: 500
       history-limit: 200
+    # ── 慢 SQL 审计 ────────────────────────────────────────────────────────
+    slow-sql:
+      enabled: ${ZDMS_SLOW_SQL_ENABLED:true}
+      threshold-ms: ${ZDMS_SLOW_SQL_THRESHOLD_MS:1000}
+      retention: 500
+    # ── 数据脱敏查询台（只读 + 脱敏；敏感原文绝不返回）──────────────────────
+    masked:
+      max-rows: 200
+      max-sql-length: 10000
+      timeout-seconds: 30
+    # ── SQL 审批工单（复用 z-wf 审批流）──────────────────────────────────────
+    workorder:
+      enabled: true
+      process-key: dmsSqlApproval
+      execute-on-approve: true
+      allow-write-execution: ${ZDMS_WORKORDER_ALLOW_WRITE_EXECUTION:true}
+      max-list-limit: 200
+  # ── z-wf 审批引擎（只引 core；WF 持久化显式绑到 dmsMetaDataSource）────────
+  wf:
+    enabled: true
+    persistence: jdbc
+    # 流程由 WorkOrderService 启动时幂等部署（避免自动扫描重复抬高版本）
+    deploy-on-startup: false
+    history-level: full
+    auto-initialize-schema: true
 
 # ── z-ctc-sso 登录态链路 ─────────────────────────────────────────────────
 # intercept-paths 置空 = 官方 SsoInterceptor 不拦任何路径（它要吃东西但不咬人）；

@@ -72,6 +72,10 @@
 
     <properties>
         <z-meta.version>1.0.2</z-meta.version>
+        <!-- SQL 审批工单复用 z-wf 引擎（2.x 自研线；1.x 是 Camunda 线不能混） -->
+        <z-wf.version>2.0.1</z-wf.version>
+        <!-- 脱敏查询台复用安全线敏感识别 / 脱敏核心库 -->
+        <z-security.version>1.0.0</z-security.version>
         <!-- 项目自身版本(CI-friendly 根,发版改这一处)。首版号 = 1.0.0。 -->
         <revision>1.0.0</revision>
 
@@ -145,6 +149,21 @@
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-meta-api</artifactId>
                 <version>${z-meta.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
+                <artifactId>z-wf-core</artifactId>
+                <version>${z-wf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
+                <artifactId>z-security-sense-core</artifactId>
+                <version>${z-security.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
+                <artifactId>z-security-mask-core</artifactId>
+                <version>${z-security.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
